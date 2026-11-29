@@ -14,6 +14,7 @@ import pandas as pd
 from config import ASSET_MATRICES, LOGIC_VERSION, is_directional
 from evidence_windows import SCHEMA, bars, fresh_frame, grade_endpoint, utc, window
 from state_schema import atomic_write_json
+import challenger_synthesis as synthesis
 from system_clock import now_utc
 
 METHOD = "T1_CHALLENGERS_V1"
@@ -245,7 +246,7 @@ def reserve_slots(row, reservations):
             last[str(h)] = end.isoformat()
 
 
-def summary(rows, now, mode):
+def summary(rows, now, mode, synthesis_registration=None):
     result = {}
     for asset in SYMBOLS:
         ar = sorted((r for r in rows if r["asset"]==asset),key=lambda r:r["observed"])
@@ -289,6 +290,9 @@ def summary(rows, now, mode):
             data["horizons"][str(h)]={"scheduled":len(sampled),"exact":len(known),
                                      "labels":dict(Counter(r["labels"].get(str(h),{}).get("status","PENDING") for r in sampled)),
                                      "rules":metrics}
+            if synthesis_registration is not None:
+                data["horizons"][str(h)]["synthesis"]=synthesis.evaluate_windows(
+                    known,tuple(RULES),synthesis_registration,h)
         result[asset]=data
     return {"method":METHOD,"registry_sha256":REGISTRY,"logic_version":LOGIC_VERSION,"label_schema":SCHEMA,
             "status":"RESEARCH_ONLY","mode":mode,"as_of":utc(now).isoformat(),"rules":RULES,
@@ -317,6 +321,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     if saved["registry"]==LEGACY_REGISTRY and any(len(r["signals"])!=LEGACY_RULE_COUNT for r in rows):
         raise ValueError("Legacy registry signal layout mismatch")
     reservations=saved["reservations"]
+    synthesis_registration=synthesis.registration(tuple(RULES),now,saved.get("synthesis_registration"))
     settle(rows,frames,now)
     current={}
     for asset in SYMBOLS:
@@ -333,10 +338,13 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         rec=make_row(asset,now,status,sig)
         if not any(r["asset"]==asset and utc(r["observed"]).floor("h")==now.floor("h") for r in rows[-36:]):
             reserve_slots(rec,reservations)
+            rec["synthesis_catalog_sha256"]=synthesis_registration["catalog_sha256"]
             rows.append(rec)
         current[asset]={"eligibility":status,"available":sum(x is not None for x in rec["signals"]),"total":len(RULES) if asset in ("BTC","ETH") else len(RULES)-len(FLOW_RULES)}
     rows=rows[-MAX_ROWS:]
-    result=summary(rows,now,"PROSPECTIVE")
+    result=summary(rows,now,"PROSPECTIVE",synthesis_registration)
+    result["synthesis_registration"]=synthesis_registration
+    result["synthesis_scope"]="All frozen base-rule pairs, four modes; first-seen exact windows only; retained ledger replay, descriptive only"
     result["current"]=current
     missing_windows={}
     for asset in SYMBOLS:
@@ -345,7 +353,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}
