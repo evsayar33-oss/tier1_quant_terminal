@@ -299,11 +299,11 @@ class StatefulMemoryStore:
             except (ValueError, TypeError):
                 return
             pending.append(obs)
-            if len(pending) > MAX_PENDING_OBSERVATIONS:
-                # Oldest pending observations are the least useful if a remote
-                # runner was interrupted for a prolonged period.
-                pending.sort(key=lambda x: str(x.get("created_at", "")))
-                del pending[:-MAX_PENDING_OBSERVATIONS]
+            # Capacity is a diagnostic, not a reason to erase unresolved
+            # evidence. The exact-window settlement below retires observations
+            # on genuine completion, overlap or explicit missing-data expiry.
+            self.memory.setdefault("meta", {})["pending_over_soft_limit"] = (
+                len(pending) > MAX_PENDING_OBSERVATIONS)
 
     def pending_count(self) -> int:
         return len(self.memory.get("pending_observations", []))
@@ -557,12 +557,16 @@ class StatefulMemoryStore:
         pending = sorted(self.memory.get("pending_observations", []), key=lambda x: x.get("observed_at", ""))
         remaining = []
         settled = ignored = 0
+        excluded = self.memory.setdefault("meta", {}).setdefault("excluded_window_reasons", {})
+        def exclude(reason):
+            excluded[reason] = int(excluded.get(reason, 0)) + 1
         reserved = self.memory.setdefault("calibration_windows", {})
         for obs in pending:
             observed = _parse_dt(obs.get("observed_at"))
             asset = str(obs.get("asset", ""))
             if observed is None or not asset:
                 ignored += 1
+                exclude("INVALID_OBSERVATION")
                 continue
             regime = obs.get("active_regime_id", "REJIMSIZ_GECIS")
             direction = str(obs.get("direction", "")).upper()
@@ -588,6 +592,7 @@ class StatefulMemoryStore:
                 continue
             if not obs["reserved_4"] or outcome["status"] != "EXACT":
                 ignored += 1
+                exclude("OVERLAPPING_WINDOW" if not obs["reserved_4"] else outcome["status"])
                 continue
             ret = math.expm1(outcome["log_return"])
             if direction in ("LONG", "SHORT"):
@@ -598,6 +603,7 @@ class StatefulMemoryStore:
             settled += 1
         self.memory["pending_observations"] = remaining
         meta = self.memory.setdefault("meta", {})
+        meta["pending_over_soft_limit"] = len(remaining) > MAX_PENDING_OBSERVATIONS
         meta["settled_observations"] = int(meta.get("settled_observations", 0)) + settled
         meta["excluded_calibration_windows"] = int(meta.get("excluded_calibration_windows", 0)) + ignored
         return {"settled": settled, "remaining": len(remaining), "ignored": ignored}
@@ -832,6 +838,8 @@ class StatefulMemoryStore:
             "direction_outcome_assets": direction_outcome_assets,
             "score_distribution_assets": distribution_assets,
             "pending_observations": self.pending_count(),
+            "pending_over_soft_limit": self.pending_count() > MAX_PENDING_OBSERVATIONS,
+            "excluded_window_reasons": deepcopy(self.memory.get("meta", {}).get("excluded_window_reasons", {})),
             "settled_observations": int(self.memory.get("meta", {}).get("settled_observations", 0)),
             "half_life_hours": self.half_life_hours,
             "last_updated": self.memory.get("last_updated"),
