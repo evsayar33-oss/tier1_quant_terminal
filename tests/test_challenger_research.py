@@ -55,6 +55,22 @@ def test_legacy_memory_preserved_not_reused(tmp_path):
     assert not s.memory["pending_observations"] and s.memory["legacy_evidence"]["pending_observations"]==[{"price":9}]
 
 
+def test_pending_capacity_never_erases_unresolved_evidence(tmp_path):
+    from unittest.mock import patch
+    s = StatefulMemoryStore(tmp_path / "memory.json")
+    t = pd.Timestamp("2026-11-29T10:00:00Z")
+    with patch("stateful_memory_store.MAX_PENDING_OBSERVATIONS", 2):
+        for i in range(3):
+            s.add_pending_observation({"asset":"BTC", "observed_at":(t+pd.Timedelta(hours=i)).isoformat()})
+        assert s.pending_count() == 3
+        assert s.memory["meta"]["pending_over_soft_limit"]
+        assert s.memory["pending_observations"][0]["observed_at"] == t.isoformat()
+        result = s.settle_pending({}, now=(t+pd.Timedelta(hours=120)).to_pydatetime())
+        assert result["remaining"] == 0
+        assert s.memory["meta"]["excluded_window_reasons"]["MISSING_EXACT_WINDOW"] > 0
+        assert not s.memory["meta"]["pending_over_soft_limit"]
+
+
 def test_nonoverlap_and_exact_settlement(tmp_path):
     x=frame()
     s=StatefulMemoryStore(tmp_path/"memory.json")
