@@ -50,9 +50,26 @@ RULES = {
     "flow_pressure": "BTC/ETH spot+linear fresh native sample imbalance agree at magnitude >= .08",
     "flow_divergence": "same flow pressure opposed to last completed hourly price body",
 }
-REGISTRY = hashlib.sha256(json.dumps({"method": METHOD, "rules": RULES, "horizons": HORIZONS,
+def _registry(rules):
+    return hashlib.sha256(json.dumps({"method": METHOD, "rules": rules, "horizons": HORIZONS,
                                       "label": SCHEMA}, sort_keys=True).encode()).hexdigest()
-PRICE_RULES = tuple(list(RULES)[:17])
+
+LEGACY_REGISTRY = _registry(RULES)
+LEGACY_RULE_COUNT = len(RULES)
+PRICE_RULES_V1 = tuple(list(RULES)[:17])
+NEW_PRICE_RULES = {
+    "robust_mom4": "4 exact elapsed-hour return, preceding 48 observed 4h returns, signed median/MAD z >= 1.5",
+    "robust_fade4": "reverse of robust_mom4",
+    "ema_stack": "observed hourly 9/21/50/100 EMA aligned",
+    "ema_stack_volume": "EMA stack plus >=1.5x previous 20-bar median volume",
+    "macro_trend_agree": "4h/24h price momentum and macro proxy directional agreement",
+    "residual_volume_agree": "peer residual trend with observed volume >=1.5x preceding median",
+}
+# Append only: the first 23 slots never move. Older rows have no new slots,
+# not neutral or negative results. New rules begin at actual registration.
+RULES.update(NEW_PRICE_RULES)
+REGISTRY = _registry(RULES)
+PRICE_RULES = PRICE_RULES_V1 + tuple(NEW_PRICE_RULES)
 FLOW_RULES = ("flow_pressure", "flow_divergence")
 
 
@@ -158,6 +175,19 @@ def feature_table(asset, frames, grid):
     n, total = vote.notna().sum(axis=1),vote.sum(axis=1)
     f["macro_proxy"] = categorical(total>=n*2/3,total<=-n*2/3,n>=3)
     f["macro_contrarian"] = -f.macro_proxy
+    four=log_change(c,4)
+    prior=four.shift(1).rolling(48,min_periods=30)
+    med=prior.median()
+    mad=prior.apply(lambda a: float(np.nanmedian(np.abs(a-np.nanmedian(a)))),raw=True)
+    f["robust_mom4"]=threshold((four-med)/(1.4826*mad).where(mad>0),1.5)
+    f["robust_fade4"]=-f.robust_mom4
+    e9,e21,e50,e100=[c.ewm(span=n,min_periods=n,adjust=False).mean() for n in (9,21,50,100)]
+    f["ema_stack"]=categorical((e9>e21)&(e21>e50)&(e50>e100),(e9<e21)&(e21<e50)&(e50<e100),
+        e9.notna()&e21.notna()&e50.notna()&e100.notna())
+    f["ema_stack_volume"]=f.ema_stack.where(rv>=1.5,0).where(rv.notna()&f.ema_stack.notna())
+    f["macro_trend_agree"]=f.trend_confirm.where(f.trend_confirm==f.macro_proxy,0).where(
+        f.trend_confirm.notna()&f.macro_proxy.notna())
+    f["residual_volume_agree"]=f.residual_trend.where(rv>=1.5,0).where(rv.notna()&f.residual_trend.notna())
     return f.reindex(columns=PRICE_RULES)
 
 
@@ -222,7 +252,7 @@ def summary(rows, now, mode):
         recent=[r for r in ar if r["eligibility"]=="FRESH"][-24:]
         data = {"coverage":dict(Counter(r["eligibility"] for r in ar)),"horizons":{},
                 "recent_fresh_slots":len(recent),
-                "recent_rule_availability":{k:sum(r["signals"][i] is not None for r in recent)
+                "recent_rule_availability":{k:sum(len(r["signals"])>i and r["signals"][i] is not None for r in recent)
                                             for i,k in enumerate(RULES)}}
         for h in HORIZONS:
             sampled, last = [], None
@@ -238,14 +268,15 @@ def summary(rows, now, mode):
             known = [r for r in sampled if r["labels"].get(str(h),{}).get("status")=="EXACT"]
             metrics = {}
             for i,k in enumerate(RULES):
+                registered=[r for r in known if len(r["signals"])>i]
                 active = [(r["signals"][i],r["labels"][str(h)]["log_return"],r["signals"][0])
-                          for r in known if r["signals"][i] in (-1,1)]
+                          for r in registered if r["signals"][i] in (-1,1)]
                 n=len(active)
                 raw=np.array([s*ret*10000 for s,ret,_ in active])
                 # Split by chronological order, report all three; no winning model selected.
                 matched=[((s-base)*ret*10000) for s,ret,base in active if base is not None]
-                valid_count=sum(r["signals"][i] is not None for r in known)
-                metrics[k]={"n":n,"available":valid_count,"neutral":valid_count-n,"missing":len(known)-valid_count,
+                valid_count=sum(r["signals"][i] is not None for r in registered)
+                metrics[k]={"n":n,"available":valid_count,"neutral":valid_count-n,"missing":len(registered)-valid_count,"pre_registration_rows":len(known)-len(registered),
                             "hit":round(float((raw>0).mean()),4) if n else None,
                             "mean_bps":round(float(raw.mean()),3) if n else None,
                             "cost_sensitivity_bps":{str(c):round(float(raw.mean()-c),3) for c in (2,5,10)} if n else {},
@@ -278,9 +309,13 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     now=utc(now or now_utc())
     path=Path(ledger)
     saved=json.loads(path.read_text()) if path.exists() else {"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":{},"rows":[]}
-    if saved["registry"]!=REGISTRY or saved.get("logic_version")!=LOGIC_VERSION:
+    if saved["registry"] not in (REGISTRY,LEGACY_REGISTRY) or saved.get("logic_version")!=LOGIC_VERSION:
         raise ValueError("Registry changed; new ledger/method required")
     rows=saved["rows"]
+    if any(len(r["signals"]) not in (LEGACY_RULE_COUNT,len(RULES)) for r in rows):
+        raise ValueError("Unknown historical signal layout")
+    if saved["registry"]==LEGACY_REGISTRY and any(len(r["signals"])!=LEGACY_RULE_COUNT for r in rows):
+        raise ValueError("Legacy registry signal layout mismatch")
     reservations=saved["reservations"]
     settle(rows,frames,now)
     current={}

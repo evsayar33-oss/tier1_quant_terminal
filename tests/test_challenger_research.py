@@ -93,7 +93,7 @@ def test_features_prefix_invariant():
     full=c.feature_table("BTC",{"BTC":x,"ETH":y},{"DX-Y.NYB":y,"RSP":x,"SPY":y})
     prefix=c.feature_table("BTC",{"BTC":x.iloc[:100],"ETH":y.iloc[:100]},{"DX-Y.NYB":y.iloc[:100],"RSP":x.iloc[:100],"SPY":y.iloc[:100]})
     pd.testing.assert_frame_equal(full.iloc[:100],prefix)
-    assert len(c.RULES)==23
+    assert c.LEGACY_RULE_COUNT==23 and len(c.RULES)==29
     assert full.volume_break.notna().any()
     missing=c.feature_table("BTC",{"BTC":x.assign(Volume=0)}, {})
     assert missing.volume_break.isna().all() and missing.residual_trend.isna().all()
@@ -110,3 +110,19 @@ def test_challenger_no_backfill_or_duplicate(tmp_path):
     btc=next(r for r in rows if r["asset"]=="BTC")
     assert btc["signals"][list(c.RULES).index("score_z065")]==1 and not btc["labels"]
     assert len([r for r in rows if r["eligibility"]=="FRESH"])==1
+
+def test_challenger_append_only_registry_migration(tmp_path):
+    x=frame()
+    now=x.index[-1]+pd.Timedelta(hours=1,minutes=2)
+    ledger=tmp_path/"legacy.json"
+    original=c.make_row("BTC",now-pd.Timedelta(hours=1),"FRESH",{"mom4_z05":1})
+    original["signals"]=original["signals"][:c.LEGACY_RULE_COUNT]
+    original["slots"]=[]
+    ledger.write_text(json.dumps({"registry":c.LEGACY_REGISTRY,"logic_version":c.LOGIC_VERSION,
+                                  "reservations":{},"rows":[original]}))
+    c.run_cycle({"BTC":{"score":.8}},{"BTC":x},{"BTC":{}},{},now=now,ledger=str(ledger),report=str(tmp_path/"R.json"))
+    data=json.loads(ledger.read_text())
+    assert data["registry"]==c.REGISTRY
+    assert data["rows"][0]==original
+    assert all(len(r["signals"])==len(c.RULES) for r in data["rows"][1:])
+    assert c.summary(data["rows"],now,"PROSPECTIVE")["no_live_promotion"]
