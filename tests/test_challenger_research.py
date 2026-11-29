@@ -126,3 +126,23 @@ def test_challenger_append_only_registry_migration(tmp_path):
     assert data["rows"][0]==original
     assert all(len(r["signals"])==len(c.RULES) for r in data["rows"][1:])
     assert c.summary(data["rows"],now,"PROSPECTIVE")["no_live_promotion"]
+
+
+def test_synthesis_catalog_registration_and_missing_semantics():
+    import challenger_synthesis as s
+    names=tuple(c.RULES)
+    reg=s.registration(names,pd.Timestamp("2026-11-29T12:00:00Z"))
+    assert len(s.catalog(names))==len(names)*(len(names)-1)//2*4
+    a=np.array([1.,1.,1.,0.,np.nan]);b=np.array([1.,-1.,0.,-1.,1.])
+    np.testing.assert_equal(s.signals(a,b,"agreement"),[1,0,0,0,np.nan])
+    np.testing.assert_equal(s.signals(a,b,"either_no_conflict"),[1,0,1,-1,np.nan])
+    np.testing.assert_equal(s.signals(a,b,"opposed_confirmation"),[0,1,0,0,np.nan])
+    rows=[{"observed":"2026-11-29T11:00:00Z","signals":[1]*len(names),"labels":{"4":{"log_return":.01}}},
+          {"observed":"2026-11-29T12:00:00Z","signals":[1]*len(names),"labels":{"4":{"log_return":.01}},
+           "synthesis_catalog_sha256":reg["catalog_sha256"]}]
+    r=s.evaluate_windows(rows,names,reg,4)
+    assert r["registered_exact_windows"]==1
+    assert r["rules_with_valid"]==len(s.catalog(names))
+    assert r["rules_at_least_100_active"]==0
+    assert not r["paper_approved"]
+    assert len(r["details_sha256"])==64
