@@ -246,6 +246,44 @@ def reserve_slots(row, reservations):
             last[str(h)] = end.isoformat()
 
 
+def reserve_independent(row,reservations):
+    """Only observed methods occupy their own non-overlapping windows."""
+    row["rule_slots"]={}
+    if row["eligibility"]!="FRESH":return
+    last=reservations.setdefault(row["asset"],{})
+    for i,k in enumerate(RULES):
+        if i>=len(row["signals"]) or row["signals"][i] not in (-1,0,1):continue
+        for h in HORIZONS:
+            start,end=window(row["observed"],h)
+            hkey=str(h);key=k+"/"+hkey
+            if key not in last or start>=utc(last[key]):
+                row["rule_slots"].setdefault(hkey,[]).append(k)
+                last[key]=end.isoformat()
+
+
+def aggregate_independent(rows,prior=None):
+    """Compact cumulative exact/missing evidence. Never convert null to zero."""
+    import copy
+    out=copy.deepcopy(prior or {})
+    for r in rows:
+        for h,names in r.get("rule_slots",{}).items():
+            label=r.get("labels",{}).get(h,{})
+            status=label.get("status","PENDING")
+            for name in names:
+                cell=out.setdefault(r["asset"],{}).setdefault(h,{}).setdefault(name,
+                    {"scheduled":0,"exact":0,"active":0,"positive":0,"sum_bps":0.0,"missing":0,"pending":0})
+                cell["scheduled"]+=1
+                if status=="EXACT":
+                    value=r["signals"][list(RULES).index(name)]
+                    raw=value*label["log_return"]*10000
+                    cell["exact"]+=1
+                    if value:
+                        cell["active"]+=1;cell["positive"]+=int(raw>0);cell["sum_bps"]+=raw
+                elif status=="PENDING":cell["pending"]+=1
+                else:cell["missing"]+=1
+    return out
+
+
 def summary(rows, now, mode, synthesis_registration=None):
     result = {}
     for asset in SYMBOLS:
@@ -303,7 +341,7 @@ def summary(rows, now, mode, synthesis_registration=None):
 def settle(rows, frames, now):
     for r in rows:
         if r["eligibility"]!="FRESH": continue
-        for h in r.get("slots", HORIZONS):
+        for h in sorted(set(r.get("slots", HORIZONS))|{int(h) for h in r.get("rule_slots",{})}):
             if str(h) in r["labels"]: continue
             v=grade_endpoint(frames.get(r["asset"]),r["observed"],h,now,contiguous=h==4)
             if v["status"]!="PENDING": r["labels"][str(h)]=v
@@ -321,6 +359,8 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     if saved["registry"]==LEGACY_REGISTRY and any(len(r["signals"])!=LEGACY_RULE_COUNT for r in rows):
         raise ValueError("Legacy registry signal layout mismatch")
     reservations=saved["reservations"]
+    independent_reservations=saved.get("independent_reservations",{})
+    independent_archive=saved.get("independent_archive",{})
     synthesis_registration=synthesis.registration(tuple(RULES),now,saved.get("synthesis_registration"))
     settle(rows,frames,now)
     current={}
@@ -338,11 +378,24 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         rec=make_row(asset,now,status,sig)
         if not any(r["asset"]==asset and utc(r["observed"]).floor("h")==now.floor("h") for r in rows[-36:]):
             reserve_slots(rec,reservations)
+            reserve_independent(rec,independent_reservations)
             rec["synthesis_catalog_sha256"]=synthesis_registration["catalog_sha256"]
             rows.append(rec)
         current[asset]={"eligibility":status,"available":sum(x is not None for x in rec["signals"]),"total":len(RULES) if asset in ("BTC","ETH") else len(RULES)-len(FLOW_RULES)}
-    rows=rows[-MAX_ROWS:]
+    # Do not silently drop unresolved windows. Older settled rows are
+    # compacted into cumulative method statistics before rolling retention.
+    old,retained=rows[:-MAX_ROWS],rows[-MAX_ROWS:]
+    archiveable=[]
+    for r in old:
+        keys=set(map(str,r.get("slots",HORIZONS)))|set(r.get("rule_slots",{})) if r["eligibility"]=="FRESH" else set()
+        if any(h not in r["labels"] for h in keys):
+            retained.insert(0,r)
+        else:archiveable.append(r)
+    independent_archive=aggregate_independent(archiveable,independent_archive)
+    rows=sorted(retained,key=lambda r:r["observed"])
     result=summary(rows,now,"PROSPECTIVE",synthesis_registration)
+    result["independent_rule_windows"]=aggregate_independent(rows,independent_archive)
+    result["independent_rule_scope"]="First-seen per-method windows, all known base methods; no acceptance"
     result["synthesis_registration"]=synthesis_registration
     result["synthesis_scope"]="All frozen base-rule pairs, four modes; first-seen exact windows only; retained ledger replay, descriptive only"
     result["current"]=current
@@ -353,7 +406,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"independent_reservations":independent_reservations,"independent_archive":independent_archive},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}

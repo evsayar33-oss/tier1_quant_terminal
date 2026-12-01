@@ -240,6 +240,11 @@ def research_decision(manifest):
     return result
 
 
+def study_id(manifest):
+    key=[manifest.get("experiment_id"),manifest.get("start_utc"),manifest.get("end_utc")]
+    return "research30_crypto_flow_"+hashlib.sha256(json.dumps(key,separators=(",",":")).encode()).hexdigest()[:16]
+
+
 def studies():
     fixed = {"id": "tier1_v2_forward", "start_utc": START_V2,
              "end_utc": END_V2, "grace_hours": V2_GRACE_H, "kind": "v2"}
@@ -250,7 +255,7 @@ def studies():
         yield {"id": "research30_crypto_flow", "invalid": "Manifest missing",
                "kind": "research"}
     else:
-        yield {"id": "research30_crypto_flow", "kind": "research",
+        yield {"id": study_id(manifest), "kind": "research",
                "start_utc": manifest.get("start_utc"), "end_utc": manifest.get("end_utc"),
                "grace_hours": RESEARCH_GRACE_H, "manifest": manifest}
 
@@ -305,6 +310,15 @@ def generate(now, output):
     output.mkdir(parents=True, exist_ok=True)
     new = []
     for study in studies():
+        if study.get("kind")=="research" and not study.get("invalid"):
+            legacy=output/"research30_crypto_flow-final.json"
+            if legacy.exists():
+                previous=load_json(legacy) or {}
+                a=previous.get("assessment",{})
+                if (a.get("experiment_id")==study["manifest"].get("experiment_id")
+                    and previous.get("start_utc")==study.get("start_utc")
+                    and previous.get("end_utc")==study.get("end_utc")):
+                    continue
         if study.get("invalid"):
             # Alert once; do not guess an experiment deadline from missing data.
             blocked = output / (study["id"] + "-source_blocked.json")
