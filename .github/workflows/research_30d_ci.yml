@@ -1,5 +1,7 @@
 name: Tier-1 Research 30D — Regression Tests
 on:
+  push:
+    branches: ['fix/**']
   pull_request:
     paths:
       - 'requirements.txt'
@@ -9,6 +11,7 @@ on:
       - 'component_research.py'
       - 'challenger_research.py'
       - 'challenger_synthesis.py'
+      - 'challenger_higher_order.py'
       - 'quant_processor.py'
       - 'data_engine.py'
       - 'ohlcv_history.py'

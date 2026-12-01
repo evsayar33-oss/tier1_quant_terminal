@@ -15,6 +15,7 @@ from config import ASSET_MATRICES, LOGIC_VERSION, is_directional
 from evidence_windows import SCHEMA, bars, fresh_frame, grade_endpoint, utc, window
 from state_schema import atomic_write_json
 import challenger_synthesis as synthesis
+import challenger_higher_order as higher
 from system_clock import now_utc
 
 METHOD = "T1_CHALLENGERS_V1"
@@ -362,7 +363,9 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     independent_reservations=saved.get("independent_reservations",{})
     independent_archive=saved.get("independent_archive",{})
     synthesis_registration=synthesis.registration(tuple(RULES),now,saved.get("synthesis_registration"))
+    high=higher.initialize(tuple(RULES),HORIZONS,now,saved.get("higher_order"))
     settle(rows,frames,now)
+    higher.settle(high,frames,now)
     current={}
     for asset in SYMBOLS:
         frame=frames.get(asset)
@@ -381,6 +384,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
             reserve_independent(rec,independent_reservations)
             rec["synthesis_catalog_sha256"]=synthesis_registration["catalog_sha256"]
             rows.append(rec)
+            higher.observe(high,rec)
         current[asset]={"eligibility":status,"available":sum(x is not None for x in rec["signals"]),"total":len(RULES) if asset in ("BTC","ETH") else len(RULES)-len(FLOW_RULES)}
     # Do not silently drop unresolved windows. Older settled rows are
     # compacted into cumulative method statistics before rolling retention.
@@ -396,6 +400,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     result=summary(rows,now,"PROSPECTIVE",synthesis_registration)
     result["independent_rule_windows"]=aggregate_independent(rows,independent_archive)
     result["independent_rule_scope"]="First-seen per-method windows, all known base methods; no acceptance"
+    result["higher_order"]=higher.summarize(high,tuple(SYMBOLS))
     result["synthesis_registration"]=synthesis_registration
     result["synthesis_scope"]="All frozen base-rule pairs, four modes; first-seen exact windows only; retained ledger replay, descriptive only"
     result["current"]=current
@@ -406,7 +411,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"independent_reservations":independent_reservations,"independent_archive":independent_archive},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}
