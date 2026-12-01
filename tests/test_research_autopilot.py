@@ -102,7 +102,7 @@ class AutoDecisionTests(unittest.TestCase):
             w.writeheader()
             w.writerows(rows)
         ap.generate(z("2026-12-17T00:00:00Z"), "decisions")
-        decision = json.loads(Path("decisions/research30_crypto_flow-final.json").read_text())
+        decision = json.loads((Path("decisions") / (ap.study_id(ap.load_json("research_30d/manifest.json"))+"-final.json")).read_text())
         self.assertEqual(decision["assessment"]["decision"], "DATA_INSUFFICIENT")
         self.assertEqual(decision["assessment"]["per_asset"]["BTC"]["status"], "INSUFFICIENT")
         self.assertFalse(decision["live_orders"])
