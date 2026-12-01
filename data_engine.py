@@ -490,6 +490,26 @@ class ResilientDataEngine:
 
         return source, pd.DataFrame()
 
+    def fetch_official_volatility(self, symbol):
+        """Close-only daily reference. No persistence into Yahoo OHLCV."""
+        from system_clock import is_frozen
+        if is_frozen():
+            return pd.DataFrame()
+        from official_volatility import fetch, SYMBOLS
+        if symbol not in SYMBOLS:
+            return pd.DataFrame()
+        key=symbol+"_1D_REFERENCE"
+        try:
+            frame=fetch(symbol,now_utc(),get=self.session.get)
+            self.data_quality[key]=dict(frame.attrs)
+            self.data_sources[key]="CBOE_OFFICIAL_DAILY:"+symbol
+            return frame
+        except Exception as exc:
+            self.data_quality[key]={"source":symbol,"source_provider":"CBOE_OFFICIAL_DAILY",
+                                    "status":"UNAVAILABLE","quality":"UNAVAILABLE",
+                                    "execution_eligible":False,"reason":type(exc).__name__}
+            return pd.DataFrame()
+
     def fetch_global_market_grid(self):
         """Fetch every configured instrument directly; no proxy/synthetic branch exists."""
         tickers = list(GRID_TICKERS)

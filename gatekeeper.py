@@ -77,6 +77,7 @@ class PreTradeGatekeeper:
         self.macro_engine = MacroRegimeEngine(fred_api_key=self.fred_api_key)
         self.grid_1h = {}
         self.grid_daily = {}
+        self._official_vol_history = {}
         self.fred_metrics = {}
         self.tf_store = TimeframeReliabilityStore()
         self._pair_state_cache = {}
@@ -95,6 +96,7 @@ class PreTradeGatekeeper:
         self.grid_1h = self.data_engine.fetch_global_market_grid()
         self._pair_state_cache = {}
         self.grid_daily = {}
+        self._official_vol_history = {}
         for alias_key, yf_symbol in _DAILY_FETCH_SYMBOLS.items():
             try:
                 _, daily_df = self.data_engine.fetch_single_ticker_daily(yf_symbol)
@@ -170,10 +172,35 @@ class PreTradeGatekeeper:
     def _vol_history(self, key):
         """Daily-history + latest-intraday frame for a vol index (see
         leading_indicators.build_vol_history_frame)."""
-        return build_vol_history_frame(
-            self.grid_1h.get(key, pd.DataFrame()),
-            self.grid_daily.get(key),
-        )
+        intraday=self.grid_1h.get(key,pd.DataFrame())
+        daily=self.grid_daily.get(key)
+        # Native Cboe daily reference is a separate series, never hourly
+        # and never a replacement for a tradable instrument's mark.
+        if key in ("VXN","GVZ","VXSLV") and (intraday.empty or intraday.attrs.get("status") in ("STALE","UNAVAILABLE")):
+            if key not in self._official_vol_history:
+                self._official_vol_history[key]=self.data_engine.fetch_official_volatility("^"+key)
+            native=self._official_vol_history[key]
+            if not native.empty:
+                return native
+        return build_vol_history_frame(intraday,daily)
+
+    def _tech_vol_lead(self):
+        asset=self._vol_history("VXN")
+        benchmark=self._vol_history("VIX")
+        if asset.attrs.get("source_provider")=="CBOE_OFFICIAL_DAILY":
+            # Compare daily close with the SAME completed benchmark date.
+            b=self.grid_daily.get("VIX")
+            if b is None or b.empty:
+                benchmark=None
+            else:
+                benchmark=b.copy()
+                idx=pd.to_datetime(benchmark.index,utc=True).tz_convert(None).normalize()
+                benchmark.index=idx
+                benchmark=benchmark.loc[benchmark.index<=asset.index[-1]]
+                if benchmark.empty or benchmark.index[-1]!=asset.index[-1]:
+                    benchmark=None
+        return compute_relative_vol_premium_lead(asset,benchmark_vol_df=benchmark)
+
 
     def _pair_state(self, model):
         """Fits a DynamicPairModel at most once per refresh_market() cycle
@@ -539,10 +566,7 @@ class PreTradeGatekeeper:
                     # market (VIX) right now, relative to their own normal
                     # spread? A widening premium is a tech-specific stress
                     # signal that can lead price.
-                    val = compute_relative_vol_premium_lead(
-                        self._vol_history("VXN"),
-                        benchmark_vol_df=self._vol_history("VIX"),
-                    )
+                    val = self._tech_vol_lead()
                 elif f_id == "gold_vol_premium_lead":
                     # GVZ (CBOE Gold ETF Volatility Index): the gold options
                     # market's own forward-looking vol pricing. A z-scored
