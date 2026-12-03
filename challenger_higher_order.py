@@ -16,6 +16,9 @@ from evidence_windows import utc,grade_endpoint
 VERSION='T1_HIGHER_ORDER_V1'
 STRESS=(2.,5.,10.)
 HOUR_NS=3600*10**9
+# Keep the existing new-rank throughput. Each size can recheck at most one
+# previously materialized rank in a cycle after prospective labels change.
+
 
 
 def digest(x):
@@ -144,24 +147,56 @@ def evaluate(state,spec,asset,horizon,*,asset_rows=None):
             'status':'MEASURED_DESCRIPTIVE' if n else 'WAITING_EVIDENCE','research_only':True,'paper_approved':False,'live_allowed':False}
 
 
+def _revisit_rank(state,key,total,terminal_labels):
+    """Round-robin a frozen prefix so a growing frontier cannot prevent wrap."""
+    r=state["revisit"].setdefault(key,{"next":0,"limit":0,"passes":0,"generation":0})
+    seen=total if state["sweeps"][key] else min(state["frontier"][key],total)
+    if r["next"]>=r["limit"]:
+        if not seen or terminal_labels<=r["generation"]:
+            return None
+        r.update(next=0,limit=seen,generation=terminal_labels)
+    rank=r["next"]
+    r["next"]+=1
+    if r["next"]==r["limit"]:
+        r["passes"]+=1
+    return rank
+
+
 def summarize(state,assets):
     reg=state['registration'];names=reg['catalog']['names'];n=len(names);hs=reg['catalog']['horizons'];latest=[]
     grouped={a:[] for a in assets}
+    terminal_labels=0
     for row in state['rows']:
         if row['asset'] in grouped:grouped[row['asset']].append(row)
+        terminal_labels+=len(row['labels'])
+    state.setdefault('revisit',{})
+    state.setdefault('revisit_materializations',0)
+    # A completed sweep stays idle until new terminal labels exist. An
+    # in-progress sweep finishes even if this cycle acquires no other labels.
+    revisited=[]
+    def measure(k,rank):
+        spec=plan(names,k,rank)
+        cells={a:{str(h):evaluate(state,spec,a,h,asset_rows=grouped[a]) for h in hs} for a in assets}
+        return {'spec':spec,'cells':cells}
     for key in state['frontier']:
         k=int(key);total=count(n,k);r=state['frontier'][key]
+        prior=_revisit_rank(state,key,total,terminal_labels)
+        if prior is not None:
+            revisited.append(measure(k,prior))
+            state['revisit_materializations']+=1
         if r>=total:
             # Completed full pass, never lose or overwrite the frozen source rows.
             state['sweeps'][key]+=1;r=0
-        sp=plan(names,k,r)
-        cells={a:{str(h):evaluate(state,sp,a,h,asset_rows=grouped[a]) for h in hs} for a in assets}
-        latest.append({'spec':sp,'cells':cells});state['frontier'][key]=r+1;state['materializations']+=1
+        latest.append(measure(k,r));state['frontier'][key]=r+1;state['materializations']+=1
     return {'registration':reg,'catalog_size':str(sum(count(n,k) for k in range(3,n+1))),
             'catalog_by_size':{str(k):str(count(n,k)) for k in range(3,n+1)},
             'rank_frontier':dict(state['frontier']),'completed_passes':dict(state['sweeps']),
             'materializations':state['materializations'],'source_rows':len(state['rows']),
-            'latest_materialized':latest,'scope':'complete implicit catalog; exact on-demand rank replay; materialized ranks distinct from catalog size',
+            'latest_materialized':latest,'latest_revisited':revisited,
+            'revisit_materializations':state['revisit_materializations'],
+            'revisit_progress':{k:dict(v) for k,v in state['revisit'].items()},
+            'revisit_scope':'bounded re-measurements on newly matured labels; not unique tests or promotion',
+            'scope':'complete implicit catalog; exact on-demand rank replay; materialized ranks distinct from catalog size',
             'paper_approved':False,'live_allowed':False}
 
 

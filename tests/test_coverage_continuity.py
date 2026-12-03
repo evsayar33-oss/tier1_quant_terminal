@@ -41,3 +41,43 @@ class Continuity(unittest.TestCase):
         self.assertEqual(r['net_bps_per_exact_window']['10.0'],90)
         self.assertFalse(r['paper_approved'])
         with self.assertRaises(ValueError):h.observe(state,{**first,'observed':(t-pd.Timedelta(hours=1)).isoformat()})
+
+    def test_higher_order_revisits_pending_rank_without_waiting_catalog_wrap(self):
+        import json
+        import math
+        import challenger_higher_order as h
+        t=pd.Timestamp("2026-01-01T10:00:00Z")
+        state=h.initialize(tuple("abcde"),(4,),t)
+        h.observe(state,{"asset":"BTC","observed":t.isoformat(),"eligibility":"FRESH","signals":[1]*5})
+        first=h.summarize(state,("BTC",))
+        self.assertEqual(first["latest_materialized"][0]["cells"]["BTC"]["4"]["pending"],1)
+        self.assertEqual(first["latest_revisited"],[])
+        h.summarize(state,("BTC",))
+        # Migrate an already-persisted historical state; all original IDs and
+        # input observations must remain intact while the sweep is resumed.
+        legacy=json.loads(json.dumps(state))
+        for key in ("revisit","revisit_materializations"):
+            legacy.pop(key,None)
+        self.assertEqual(legacy["registration"],state["registration"])
+        bars=pd.DataFrame({"Open":[100,101,102,103,104]},
+                          index=pd.date_range(t+pd.Timedelta(hours=1),periods=5,freq="h"))
+        h.settle(legacy,{"BTC":bars},t+pd.Timedelta(hours=6))
+        rows=json.dumps(legacy["rows"],sort_keys=True)
+        measured=h.summarize(legacy,("BTC",))
+        self.assertEqual(measured["latest_materialized"][0]["spec"]["rank"],2)
+        revisit=measured["latest_revisited"][0]
+        self.assertEqual(revisit["spec"]["rank"],0)
+        self.assertEqual(revisit["cells"]["BTC"]["4"]["exact"],1)
+        self.assertAlmostEqual(revisit["cells"]["BTC"]["4"]["net_bps_per_exact_window"]["10.0"],
+                               math.log(104/100)*10000-10)
+        self.assertFalse(revisit["cells"]["BTC"]["4"]["live_allowed"])
+        self.assertEqual(measured["completed_passes"]["3"],0)
+        self.assertEqual(len(measured["latest_revisited"]),3)
+        # No additional observation or price calls are needed to finish this
+        # fixed prefix. It must not extend as new ranks materialize.
+        last=h.summarize(legacy,("BTC",))
+        self.assertEqual(last["latest_revisited"][0]["spec"]["rank"],1)
+        self.assertEqual(last["revisit_progress"]["3"]["limit"],2)
+        self.assertEqual(last["revisit_progress"]["3"]["passes"],1)
+        self.assertEqual(h.summarize(legacy,("BTC",))["latest_revisited"],[])
+        self.assertEqual(json.dumps(legacy["rows"],sort_keys=True),rows)
