@@ -33,17 +33,21 @@ def evaluate(rows: list[dict[str, Any]], *,
                 t = datetime.fromisoformat(r["ts"])
             except (ValueError, TypeError, KeyError):
                 continue
+            if t.tzinfo is None:
+                continue
             obs.append((t, p, r))
         obs.sort(key=lambda x: x[0])
         selected = []
-        last_signal = None
+        last_exit = None
+        missing_target = flat_target = overlap_excluded = 0
         for t, p, r in obs:
             if r.get("status") != "OK_SAMPLE":
                 continue
             im = _float(r.get("imbalance"))
             if im is None or im == 0:
                 continue
-            if last_signal is not None and t < last_signal + timedelta(hours=horizon_hours):
+            if last_exit is not None and t < last_exit:
+                overlap_excluded += 1
                 continue
             # Only future timestamps may provide the label. Require a
             # 4h..5h observation (never substitute a stale 24h bar).
@@ -51,16 +55,22 @@ def evaluate(rows: list[dict[str, Any]], *,
                            if t + timedelta(hours=horizon_hours) <= ft <=
                            t + timedelta(hours=horizon_hours + 1)), None)
             if future is None:
+                # Preserve the scheduled window even when its outcome is missing.
+                last_exit = t + timedelta(hours=horizon_hours + 1)
+                missing_target += 1
                 continue
             ft, fp = future
+            # Measure non-overlap using the actual exit, not the nominal horizon.
+            # Flat outcomes also consume a window; they cannot select later signals.
+            last_exit = ft
             if fp == p:
+                flat_target += 1
                 continue
             ret = fp / p - 1
             selected.append({"signal_ts": t, "target_ts": ft,
                              "pred": 1 if im > 0 else -1,
                              "actual": 1 if ret > 0 else -1,
                              "return_4h": ret})
-            last_signal = t
         n = len(selected)
         hit = sum(x["pred"] == x["actual"] for x in selected)
         baseline = sum(x["actual"] > 0 for x in selected)
@@ -75,6 +85,11 @@ def evaluate(rows: list[dict[str, Any]], *,
         else:
             ci = None
         out[asset] = {"non_overlapping_n": n,
+                      "diagnostic_version": "ACTUAL_EXIT_NONOVERLAP_V2",
+                      "scheduled_windows": n + missing_target + flat_target,
+                      "missing_target_windows": missing_target,
+                      "flat_target_windows": flat_target,
+                      "overlap_excluded": overlap_excluded,
                       "direction_hit": round(hit / n, 4) if n else None,
                       "always_long_hit": round(baseline / n, 4) if n else None,
                       "wilson_95_unadjusted": ci,
@@ -85,15 +100,15 @@ def evaluate(rows: list[dict[str, Any]], *,
 
 def as_markdown(data: dict[str, Any]) -> list[str]:
     lines = ["## 4-hour prospective diagnostic (NOT trading edge)", "",
-             "Signals use sampled spot aggressor flow, non-overlapping 4h windows, and later observed reference prices.",
+             "Signals use sampled spot aggressor flow and actual non-overlapping 4–5h windows. Missing and flat outcomes are excluded from directional accuracy, but reserve their window.",
              "The interval is unadjusted and cannot establish causal alpha.",
              "",
-             "| Asset | Non-overlap N | Hit | Always-long | Wilson 95% | Verdict |",
-             "|---|---:|---:|---:|---|---|"]
+             "| Asset | Non-overlap N | Missing | Flat | Overlap excluded | Hit | Always-long | Wilson 95% | Verdict |",
+             "|---|---:|---:|---:|---:|---:|---:|---|---|"]
     for a, z in data.items():
         fmt = lambda v: "-" if v is None else f"{100*v:.1f}%"
         ci = z["wilson_95_unadjusted"]
         citxt = "-" if ci is None else f"{fmt(ci[0])} to {fmt(ci[1])}"
-        lines.append(f"| {a} | {z['non_overlapping_n']} | {fmt(z['direction_hit'])} | "
+        lines.append(f"| {a} | {z['non_overlapping_n']} | {z['missing_target_windows']} | {z['flat_target_windows']} | {z['overlap_excluded']} | {fmt(z['direction_hit'])} | "
                      f"{fmt(z['always_long_hit'])} | {citxt} | {z['readiness']} |")
     return lines
