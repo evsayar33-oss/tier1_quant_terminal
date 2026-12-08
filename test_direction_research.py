@@ -88,3 +88,12 @@ def test_long_horizons_are_independent_and_costed():
     incomplete=DR.long_window_research(c)
     long10=lambda v:next(x for x in v["rows"] if x["rule"]=="always_long" and x["horizon_observed_sessions"]==10)
     assert long10(incomplete)["all"]["n"]==long10(r)["all"]["n"]-1
+
+def test_long_window_excludes_acquisition_date():
+    c=_series(np.full(650,.001))
+    asof=pd.Timestamp(c.index[-1])
+    before=DR.long_window_research(c,asof)
+    c.iloc[-1]=100000.
+    after=DR.long_window_research(c,asof)
+    assert before==after
+    assert before["excluded_acquisition_date"]==str(asof.date())
