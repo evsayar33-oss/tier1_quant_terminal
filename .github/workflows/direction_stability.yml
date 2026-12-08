@@ -1,0 +1,81 @@
+name: Fixed direction stability research (NO TRADING)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'fix/direction-stability-*']
+    paths:
+      - 'direction_stability.py'
+      - 'test_direction_stability.py'
+      - '.github/workflows/direction_stability.yml'
+  pull_request:
+    paths:
+      - 'direction_stability.py'
+      - 'test_direction_stability.py'
+      - '.github/workflows/direction_stability.yml'
+  schedule:
+    - cron: '19 5 * * 6'
+permissions:
+  contents: write
+concurrency:
+  group: tier1-fixed-stability-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+jobs:
+  fixed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'numpy>=1.26,<3' 'pandas>=2.1,<3' 'yfinance>=0.2.36'
+      - run: python -m unittest test_direction_stability -v
+      - name: Evaluate all fixed rules with real source histories
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: python direction_stability.py --out out/direction_stability.json
+      - name: Seal independent evidence without touching the reports or main branches
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          B='research/fixed-direction-stability'
+          ROOT="$RUNNER_TEMP/fixed-direction-evidence"
+          set +e
+          git ls-remote --exit-code --heads origin "$B" > /dev/null
+          rc=$?
+          set -e
+          if test "$rc" = 0; then
+            git fetch --depth 1 origin "refs/heads/$B"
+            git worktree add --detach "$ROOT" FETCH_HEAD
+          elif test "$rc" = 2; then
+            git worktree add --detach "$ROOT" HEAD
+          else
+            exit "$rc"
+          fi
+          python - "$ROOT" <<'PY'
+          import pathlib,sys,os,json,hashlib
+          root=pathlib.Path(sys.argv[1])
+          report=json.loads(pathlib.Path("out/direction_stability.json").read_text())
+          assert report["schema"]=="TIER1_FIXED_DIRECTION_STABILITY_V1"
+          assert not report["paper_approved"] and not report["live_allowed"]
+          assert report["measured_rule_cells"]>0
+          receipt={"source_commit":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"report":report}
+          payload=json.dumps(receipt,sort_keys=True,separators=(",",":"),allow_nan=False).encode()+b"\n"
+          digest=hashlib.sha256(payload).hexdigest()
+          p=root/"evidence"/"fixed_direction_stability"/(digest+".json")
+          p.parent.mkdir(parents=True,exist_ok=True)
+          if p.exists():assert p.read_bytes()==payload
+          else:p.write_bytes(payload)
+          PY
+          git -C "$ROOT" config user.name 'github-actions[bot]'
+          git -C "$ROOT" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$ROOT" add evidence/fixed_direction_stability
+          if ! git -C "$ROOT" diff --cached --quiet; then
+            git -C "$ROOT" commit -m 'research: seal fixed direction stability receipt [skip ci]'
+            git -C "$ROOT" push origin HEAD:refs/heads/research/fixed-direction-stability
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: fixed-direction-stability-${{ github.run_id }}
+          path: out/direction_stability.json
+          retention-days: 90
