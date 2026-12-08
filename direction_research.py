@@ -136,10 +136,14 @@ def research_asset(c: pd.Series, vix: Optional[pd.Series] = None, test_years: in
             "data_from": str(c.index[0].date()), "data_to": str(c.index[-1].date())}
 
 
-def long_window_research(c: pd.Series) -> Dict[str, Any]:
+def long_window_research(c: pd.Series, asof=None) -> Dict[str, Any]:
     """Report all fixed price-only rules, 10/20 observed sessions, next-close marks."""
     if not c.index.is_monotonic_increasing or c.index.has_duplicates:
         return {"status":"INVALID_SESSION_INDEX","research_only":True}
+    # A downloaded daily candle may still be open on the acquisition date.
+    # Exclude it conservatively only in this new historical lane.
+    cutoff=(asof or datetime.now(timezone.utc)).date()
+    c=c.loc[c.index.date<cutoff]
     c=c.where((c>0)&np.isfinite(c))
     rules=candidates(c)
     rules.pop("drift_plus_stress_reversal")
@@ -171,6 +175,7 @@ def long_window_research(c: pd.Series) -> Dict[str, Any]:
     return {"status":"DESCRIPTIVE" if rows else "INSUFFICIENT_DATA","rows":rows,
             "research_only":True,"paper_approved":False,"live_allowed":False,
             "cost_roundtrip_bps":10,"entry":"next observed close","no_rule_selection":True,
+            "excluded_acquisition_date":str(cutoff),
             "limitations":"Observed source sessions, not verified exchange calendar; close marks, not fills; in-sample descriptive."}
 
 
