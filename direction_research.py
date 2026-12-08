@@ -136,6 +136,44 @@ def research_asset(c: pd.Series, vix: Optional[pd.Series] = None, test_years: in
             "data_from": str(c.index[0].date()), "data_to": str(c.index[-1].date())}
 
 
+def long_window_research(c: pd.Series) -> Dict[str, Any]:
+    """Report all fixed price-only rules, 10/20 observed sessions, next-close marks."""
+    if not c.index.is_monotonic_increasing or c.index.has_duplicates:
+        return {"status":"INVALID_SESSION_INDEX","research_only":True}
+    c=c.where((c>0)&np.isfinite(c))
+    rules=candidates(c)
+    rules.pop("drift_plus_stress_reversal")
+    vol=np.log(c/c.shift(1)).rolling(20,min_periods=20).std(ddof=0)
+    ref=vol.rolling(252,min_periods=252).median().shift(1)
+    ratio=vol/ref.where(ref>0)
+    rows=[]
+    for h in (10,20):
+        # Anchor every h+1 observed rows BEFORE dropping missing observations.
+        # Every included price from signal close through exit must be valid.
+        future=(c.shift(-(h+1))/c.shift(-1)-1)
+        complete=c.notna().rolling(h+2,min_periods=h+2).sum().shift(-(h+1))==h+2
+        idx=c.index[::h+1]
+        for name,sig in rules.items():
+            d=pd.DataFrame({"s":sig,"ret":future.where(complete),"vol_ratio":ratio}).loc[idx]
+            d=d.dropna(subset=["s","ret"])
+            if d.empty:continue
+            net=d.s*d.ret-d.s.abs()*.001
+            control=d.ret-.001
+            def measure(mask):
+                return {"n":int(mask.sum()),"active":int((d.s[mask]!=0).sum()),
+                        "mean_costed_bps":float(net[mask].mean()*1e4) if mask.any() else None,
+                        "excess_vs_long_bps":float((net-control)[mask].mean()*1e4) if mask.any() else None}
+            r=d.vol_ratio
+            rows.append({"rule":name,"horizon_observed_sessions":h,
+                         "all":measure(pd.Series(True,index=d.index)),
+                         "regimes":{"low":measure(r<.8),"normal":measure((r>=.8)&(r<=1.25)),
+                                    "high":measure(r>1.25),"unavailable":measure(r.isna())}})
+    return {"status":"DESCRIPTIVE" if rows else "INSUFFICIENT_DATA","rows":rows,
+            "research_only":True,"paper_approved":False,"live_allowed":False,
+            "cost_roundtrip_bps":10,"entry":"next observed close","no_rule_selection":True,
+            "limitations":"Observed source sessions, not verified exchange calendar; close marks, not fills; in-sample descriptive."}
+
+
 def run(closes: Dict[str, pd.Series], vix: Optional[pd.Series] = None) -> Dict[str, Any]:
     res = {"version": "dr-1.0", "generated_at": datetime.now(timezone.utc).isoformat(),
            "horizons_d": list(HORIZONS_D), "test_years": TEST_YEARS, "assets": {}}
@@ -239,6 +277,9 @@ def main() -> None:
     res = run(closes, vix)
     with open(os.path.join(a.out, RESULT_FILE), "w", encoding="utf-8") as fh:
         json.dump(res, fh, ensure_ascii=False, indent=1)
+    with open(os.path.join(a.out, "direction_long_horizon.json"), "w", encoding="utf-8") as fh:
+        json.dump({"schema":"TIER1_LONG_WINDOW_V1","assets":{k:long_window_research(v) for k,v in closes.items()}},
+                  fh,ensure_ascii=False,indent=1,allow_nan=False)
     with open(os.path.join(a.out, "direction_research_report.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(report_lines(res)))
     print("\n".join(report_lines(res))[:4000])

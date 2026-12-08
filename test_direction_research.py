@@ -69,4 +69,22 @@ def test_base_rate_is_reported_and_shown():
     b = DR.base_rate("NQ", res)
     assert b and 0.4 < b["up"] < 0.7 and b["horizon_d"] == 5
     lbl = DP.long_label({"verdict": "NÖTR (BEKLE)", "base_rate": b})
-    assert "taban: %" in lbl and lbl.startswith("⚪ NÖTR")
+    assert "taban: %" in lbl and "kanıtlı" not in lbl
+    # Current display intentionally reports historical bias if statistically meaningful;
+    # a neutral model is not converted into a proven current trade.
+    assert lbl.startswith("🟢 AL eğilimi (geçmiş)") if DP.base_rate_side(b)>0 else (
+        lbl.startswith("🔴 SAT eğilimi (geçmiş)") if DP.base_rate_side(b)<0 else lbl.startswith("⚪ NÖTR"))
+
+def test_long_horizons_are_independent_and_costed():
+    c=_series(np.full(650,.001))
+    r=DR.long_window_research(c)
+    assert r["research_only"] and not r["live_allowed"]
+    assert {x["horizon_observed_sessions"] for x in r["rows"]}=={10,20}
+    for x in r["rows"]:
+        assert sum(v["n"] for v in x["regimes"].values())==x["all"]["n"]
+        if x["rule"]=="always_long":
+            assert abs(x["all"]["excess_vs_long_bps"])<1e-10
+    c.iloc[2]=np.nan
+    incomplete=DR.long_window_research(c)
+    long10=lambda v:next(x for x in v["rows"] if x["rule"]=="always_long" and x["horizon_observed_sessions"]==10)
+    assert long10(incomplete)["all"]["n"]==long10(r)["all"]["n"]-1
