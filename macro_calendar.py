@@ -40,10 +40,7 @@ EVENTS = {
 # FOMC karar günleri Fed'in ilan ettiği takvimden alınır. FRED'deki "FOMC Press
 # Release" yayını her gün güncellenen veri içerir; karar günü listesi DEĞİLDİR
 # (ilk denemede her günü FOMC günü gösterdi). Liste biterse sağlık kontrolü uyarır.
-FOMC_DATES = ["2025-01-29", "2025-03-19", "2025-05-07", "2025-06-18", "2025-07-30", "2025-09-17",
-              "2025-10-29", "2025-12-10",
-              "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16",
-              "2026-10-28", "2026-12-09"]
+from fomc_schedule import FOMC_DATES
 MAX_PER_YEAR = 20   # aylık veriden fazlası (ör. her gün) veri hatasıdır
 T_REQ, MIN_N = 3.0, 20
 
@@ -152,9 +149,12 @@ def run(daily: Dict[str, Any], now: Optional[datetime] = None, api_key: Optional
     now = now or datetime.now(timezone.utc)
     cal = load(api_key)
     problems = list(cal.attrs.get("problems", []))
-    fomc_future = [d for d in cal[cal["event"] == "FOMC kararı"]["date"] if pd.Timestamp(d).date() >= now.date()]
+    today_et = now.astimezone(ET).date()
+    fomc_future = [d for d in cal[cal["event"] == "FOMC kararı"]["date"] if pd.Timestamp(d).date() >= today_et]
     if not fomc_future:
         problems.append("Gelecek FOMC tarihi yok (takvim güncellenmeli)")
+    elif (max(pd.Timestamp(d).date() for d in fomc_future) - today_et).days < 90:
+        problems.append("FOMC takviminin kalan kapsamı 90 günden az (resmî takvimi doğrula)")
     effects = {a: measure(df, cal) for a, df in (daily or {}).items()}
     up = upcoming(cal, now)
     today = [e for e in up if e["today"]]
