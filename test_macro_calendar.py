@@ -48,3 +48,20 @@ def test_daily_fomc_series_rejected():
     assert df.groupby([df["event"], yr]).size().max() > MC.MAX_PER_YEAR
     cal = MC.load(api_key="")
     assert (cal["event"] == "FOMC kararı").sum() == len(MC.FOMC_DATES)
+
+
+def test_calendar_covers_new_year_without_false_policy_event(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    result = MC.run({}, now=now, api_key="")
+    assert not any("Gelecek FOMC tarihi yok" in p for p in result["problems"])
+    cal = MC.load(api_key="")
+    dates = set(cal.loc[cal["event"] == "FOMC kararı", "date"])
+    assert "2027-11-17" in dates and "2027-10-27" not in dates and "2027-12-08" not in dates
+
+
+def test_calendar_warns_before_known_schedule_expires(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    now = datetime(2027, 12, 1, 12, tzinfo=timezone.utc)
+    result = MC.run({}, now=now, api_key="")
+    assert any("90 günden az" in p for p in result["problems"])
