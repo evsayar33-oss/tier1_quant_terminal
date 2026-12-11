@@ -5503,7 +5503,7 @@
       "grade": "-",
       "horizons": {
         "24": {
-          "status": "PENDING_PRICE"
+          "status": "MISSING_FUTURE_PRICE"
         },
         "4": {
           "status": "MISSING_FUTURE_PRICE"
@@ -5523,7 +5523,7 @@
       "grade": "-",
       "horizons": {
         "24": {
-          "status": "PENDING_PRICE"
+          "status": "MISSING_FUTURE_PRICE"
         },
         "4": {
           "status": "MISSING_FUTURE_PRICE"
@@ -5543,7 +5543,7 @@
       "grade": "-",
       "horizons": {
         "24": {
-          "status": "PENDING_PRICE"
+          "status": "MISSING_FUTURE_PRICE"
         },
         "4": {
           "status": "MISSING_FUTURE_PRICE"
@@ -5614,7 +5614,7 @@
           "status": "PENDING_PRICE"
         },
         "4": {
-          "status": "PENDING_PRICE"
+          "status": "MISSING_FUTURE_PRICE"
         }
       },
       "model_stage": "HELD",
@@ -5634,7 +5634,7 @@
           "status": "PENDING_PRICE"
         },
         "4": {
-          "status": "PENDING_PRICE"
+          "status": "MISSING_FUTURE_PRICE"
         }
       },
       "model_stage": "CONFIRMED",
@@ -5670,6 +5670,9 @@
       "entry_price": 45.27000045776367,
       "grade": "-",
       "horizons": {
+        "24": {
+          "status": "PENDING_PRICE"
+        },
         "4": {
           "status": "PENDING_PRICE"
         }
@@ -5686,7 +5689,11 @@
       "entry_allowed": false,
       "entry_price": 3670.800048828125,
       "grade": "-",
-      "horizons": {},
+      "horizons": {
+        "4": {
+          "status": "PENDING_PRICE"
+        }
+      },
       "model_stage": "EARLY",
       "observed_utc": "2026-12-11T03:35:43.614671Z",
       "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
@@ -5699,19 +5706,36 @@
       "entry_allowed": false,
       "entry_price": 42.744998931884766,
       "grade": "-",
-      "horizons": {},
+      "horizons": {
+        "4": {
+          "status": "PENDING_PRICE"
+        }
+      },
       "model_stage": "CONFIRMED",
       "observed_utc": "2026-12-11T03:35:43.614671Z",
       "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
       "publication_utc": "2026-12-11T03:02:33.954425Z",
       "side": -1,
       "source_hash": "8246960890aa429119bb92b17d7412e77f866abfee67ed8dcd512592db1b96d7"
+    },
+    {
+      "asset": "XAG",
+      "entry_allowed": false,
+      "entry_price": 43.709999084472656,
+      "grade": "-",
+      "horizons": {},
+      "model_stage": "CONFIRMED",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "side": -1,
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
     }
   ],
-  "last_audit_utc": "2026-12-11T03:35:43.614671Z",
-  "last_price_poll_utc": "2026-12-11T03:35:43.614671Z",
+  "last_audit_utc": "2026-12-11T21:00:05.970255Z",
+  "last_price_poll_utc": "2026-12-11T21:00:05.970255Z",
   "last_production_records": 3000,
-  "last_production_utc": "2026-12-11T03:02:33.954425Z",
+  "last_production_utc": "2026-12-11T20:02:49.646642Z",
   "schema": "1.0",
   "seen_publications": {
     "0bccb1c4bb0e79cd3ccb25b09ee5cb4fdf52f70be41acb7b4a696bb8679c13ad": "2026-11-17T02:30:49.902859Z",
@@ -5741,6 +5765,7 @@
     "50f877241ecc5aa0c5de40aef959462e0be584aa3629075fa88adfb833c142e8": "2026-12-09T21:15:59.640783Z",
     "51024999fc2fefc2c17533f441fbe40ab419ccdf58c7273f79314ba472d88cc2": "2026-12-06T17:57:53.444343Z",
     "5186807efd4d0b3a29ffbb7e073b6b159dbf0df1cb3e92a84c4613752b793cd7": "2026-11-16T01:06:35.953697Z",
+    "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f": "2026-12-11T21:00:05.970255Z",
     "5822ebc17306e7aa924ffb4791f438169128f110c7420542c6edcbc8dbed2e39": "2026-11-19T20:44:24.593917Z",
     "631127761311ef1fe56ae18a077365588fa70fa9e2f95f339a4ea98c6be4ce12": "2026-11-27T20:00:36.358928Z",
     "63d90197cc6cd2cf5f46c6c2a338133f14e417448fad271d80fc03396c92c3bc": "2026-11-18T11:52:35.028086Z",
@@ -13929,6 +13954,120 @@
       "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
       "publication_utc": "2026-12-11T03:02:33.954425Z",
       "source_hash": "8246960890aa429119bb92b17d7412e77f866abfee67ed8dcd512592db1b96d7"
+    },
+    {
+      "asset": "SPX",
+      "error": null,
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 7065.27001953125,
+      "price_bar_utc": "2026-12-11T20:30:00Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": null,
+      "source_hash": null,
+      "symbol": "^GSPC"
+    },
+    {
+      "asset": "NQ",
+      "error": null,
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 26301.576171875,
+      "price_bar_utc": "2026-12-11T20:30:00Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": null,
+      "source_hash": null,
+      "symbol": "^NDX"
+    },
+    {
+      "asset": "XAU",
+      "error": null,
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 3742.800048828125,
+      "price_bar_utc": "2026-12-11T20:00:00Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": null,
+      "source_hash": null,
+      "symbol": "GC=F"
+    },
+    {
+      "asset": "XAG",
+      "error": null,
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 43.709999084472656,
+      "price_bar_utc": "2026-12-11T20:00:00Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": null,
+      "source_hash": null,
+      "symbol": "SI=F"
+    },
+    {
+      "asset": "BTC",
+      "error": null,
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 46454.98828125,
+      "price_bar_utc": "2026-12-11T21:00:00Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": null,
+      "source_hash": null,
+      "symbol": "BTC-USD"
+    },
+    {
+      "asset": "ETH",
+      "error": null,
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 1435.260009765625,
+      "price_bar_utc": "2026-12-11T21:00:00Z",
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": null,
+      "source_hash": null,
+      "symbol": "ETH-USD"
+    },
+    {
+      "asset": "SPX",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 7065.27001953125,
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
+    },
+    {
+      "asset": "NQ",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 26301.576171875,
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
+    },
+    {
+      "asset": "XAU",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 3742.800048828125,
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
+    },
+    {
+      "asset": "XAG",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 43.709999084472656,
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
+    },
+    {
+      "asset": "BTC",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 46454.98828125,
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
+    },
+    {
+      "asset": "ETH",
+      "observed_utc": "2026-12-11T21:00:05.970255Z",
+      "price": 1435.260009765625,
+      "price_source": "YAHOO_HOURLY_DELAYED_NON_EXECUTABLE",
+      "publication_utc": "2026-12-11T20:02:49.646642Z",
+      "source_hash": "54544fcebb5d31fbc47a0f13e7fd95cf7a84cd20ac98f3239076bc96d354653f"
     }
   ]
 }
