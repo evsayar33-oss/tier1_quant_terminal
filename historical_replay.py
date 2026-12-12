@@ -167,6 +167,15 @@ def run_replay(cache_dir: str, out_dir: str, days: float, step_hours: float,
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def closed_prefix(frame, clock_index, cutoff, limit, *, inclusive=True):
+    """Same point-in-time mask and tail, using an index only when safe."""
+    if clock_index.is_monotonic_increasing and not clock_index.hasnans and limit>=0:
+        end=clock_index.searchsorted(cutoff,side="right" if inclusive else "left")
+        return frame.iloc[max(0,end-limit):end]
+    mask=clock_index<=cutoff if inclusive else clock_index<cutoff
+    return frame[mask].tail(limit)
+
+
 def _run_replay_inner(cache_dir, out_dir, days, step_hours, max_cycles, end):
     import numpy as np
     import pandas as pd
@@ -212,6 +221,10 @@ def _run_replay_inner(cache_dir, out_dir, days, step_hours, max_cycles, end):
     if max_cycles:
         times = times[: int(max_cycles)]
 
+    # Precompute exact original close clocks once, never change the cutoff.
+    hourly_clocks={s:d.index+pd.Timedelta(hours=1) for s,d in full_1h.items()}
+    daily_clocks={s:d.index.normalize() for s,d in full_1d.items()}
+
     # ---------------- point-in-time data engine ----------------
     class ReplayDataEngine(ResilientDataEngine):
         def __init__(self):
@@ -228,7 +241,7 @@ def _run_replay_inner(cache_dir, out_dir, days, step_hours, max_cycles, end):
                 self.data_quality[source] = {"status": "UNAVAILABLE", "quality": "UNAVAILABLE", "source": source,
                                              "execution_eligible": False, "reason": "REPLAY_NO_DATA"}
                 return source, pd.DataFrame()
-            frame = df[df.index + pd.Timedelta(hours=1) <= now].tail(DEFAULT_MAX_BARS)   # v3.5: closed bars only
+            frame = closed_prefix(df,hourly_clocks[source],now,DEFAULT_MAX_BARS)   # v3.5: closed bars only
             if len(frame) < 2 or (now - frame.index[-1]) > pd.Timedelta(days=10):
                 self.data_quality[source] = {"status": "UNAVAILABLE", "quality": "UNAVAILABLE", "source": source,
                                              "execution_eligible": False, "reason": "REPLAY_NO_DATA_AT_T"}
@@ -253,15 +266,14 @@ def _run_replay_inner(cache_dir, out_dir, days, step_hours, max_cycles, end):
             d = full_1d.get(source)
             if d is None or d.empty:
                 return source, pd.DataFrame()
-            hist = d[d.index.normalize() < now.normalize()]     # v3.5: closed daily bars only (as live)
-            return source, hist.tail(400)
+            return source, closed_prefix(d,daily_clocks[source],now.normalize(),400,inclusive=False)
 
         def fetch_fred_series_observations(self, series_id, limit=300):
             s = fred.get(series_id)
             if s is None or s.empty:
                 return []
             cutoff = self._now().normalize() - pd.Timedelta(days=1)   # published by t
-            vals = s[s.index <= cutoff].tail(int(limit))
+            vals = closed_prefix(s,s.index,cutoff,int(limit))
             return [float(v) for v in vals.values[::-1]]
 
         def fetch_crypto_taker_flow(self, ccy="BTC"):

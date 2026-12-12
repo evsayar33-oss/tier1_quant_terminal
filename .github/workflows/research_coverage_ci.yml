@@ -8,6 +8,8 @@ on:
       - 'challenger_higher_order.py'
       - 'tests/test_official_volatility.py'
       - 'official_volatility.py'
+      - 'historical_replay.py'
+      - 'tests/test_replay_window_index.py'
       - 'data_engine.py'
       - 'gatekeeper.py'
       - '.github/workflows/research_coverage_ci.yml'
@@ -27,3 +29,4 @@ jobs:
       - run: python -m pip install -r requirements.txt pytest
       - run: python -m unittest discover -s tests -p test_coverage_continuity.py -v
       - run: python -m unittest discover -s tests -p test_official_volatility.py -v
+      - run: python -m pytest -q tests/test_replay_window_index.py
