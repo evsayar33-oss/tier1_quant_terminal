@@ -146,3 +146,60 @@ def test_synthesis_catalog_registration_and_missing_semantics():
     assert r["rules_at_least_100_active"]==0
     assert not r["paper_approved"]
     assert len(r["details_sha256"])==64
+
+
+def test_base_cost_synthesis_uses_new_matches_without_changing_legacy_stress():
+    import challenger_synthesis as s
+    names=("a","b")
+    t=pd.Timestamp("2026-12-13T00:00:00Z")
+    old=s.registration(names,t-pd.Timedelta(hours=24))
+    reg=s.base_cost_registration(names,t)
+    rows=[]
+    # Opposed-confirmation follows a when b disagrees; neither component
+    # wins overall because both also act on a losing agreement window.
+    for i in range(240):
+        rows.append({"observed":(t+pd.Timedelta(hours=4*i)).isoformat(),
+                     "signals":[1,-1] if i%2==0 else [1,1],
+                     "labels":{"4":{"status":"EXACT","log_return":.0008 if i%2==0 else -.0004}},
+                     "synthesis_catalog_sha256":old["catalog_sha256"],
+                     "synthesis_base_cost_sha256":reg["catalog_sha256"]})
+    lead=[{**rows[0],"observed":(t-pd.Timedelta(hours=4)).isoformat()}]
+    untagged=[{k:v for k,v in rows[0].items() if k!="synthesis_base_cost_sha256"}]
+    full=lead+untagged+rows
+    baseline=s.evaluate_base_cost_windows(full,names,reg,4)
+    assert baseline["base_1x"]["registered_exact_windows"]==240
+    assert baseline["stress_2x"]["registered_exact_windows"]==240
+    assert baseline["base_1x"]["rules_positive_both_components_base"]==1
+    assert baseline["stress_2x"]["rules_positive_both_components_stress"]==0
+    assert baseline["status"]=="BASE_COST_POSITIVE_RESEARCH_SCREEN"
+    assert not baseline["paper_approved"] and not baseline["live_allowed"]
+    assert s.evaluate_windows(full,names,old,4)["registered_exact_windows"]==242
+    assert s.base_cost_registration(names,t+pd.Timedelta(hours=1),reg)==reg
+    with np.testing.assert_raises(ValueError):
+        s.base_cost_registration(names,t,{**reg,"base_cost_bps":1})
+
+
+def test_challenger_cycle_registers_new_base_cost_lane_without_backfill(tmp_path):
+    import challenger_synthesis as s
+    x=frame()
+    now=x.index[-1]+pd.Timedelta(hours=1,minutes=2)
+    ledger=tmp_path/"legacy.json"
+    old=s.registration(tuple(c.RULES),now-pd.Timedelta(days=1))
+    original=c.make_row("BTC",now-pd.Timedelta(hours=5),"FRESH",{"mom4_z05":1})
+    original["slots"]=[4]
+    original["labels"]={"4":{"status":"EXACT","log_return":.01}}
+    original["synthesis_catalog_sha256"]=old["catalog_sha256"]
+    ledger.write_text(json.dumps({"registry":c.REGISTRY,"logic_version":c.LOGIC_VERSION,
+                                 "reservations":{},"rows":[original],"synthesis_registration":old}))
+    report=tmp_path/"R.json"
+    c.run_cycle({"BTC":{"score":.8}},{"BTC":x},{"BTC":{}},{},now=now,ledger=str(ledger),report=str(report))
+    evidence=json.loads(ledger.read_text())
+    out=json.loads(report.read_text())
+    assert evidence["synthesis_registration"]==old
+    assert evidence["rows"][0]==original
+    assert all(r["synthesis_base_cost_sha256"]==out["synthesis_base_cost_registration"]["catalog_sha256"]
+               for r in evidence["rows"][1:])
+    h=out["assets"]["BTC"]["horizons"]["4"]
+    assert h["synthesis"]["registered_exact_windows"]==1
+    assert h["synthesis_base_cost"]["base_1x"]["registered_exact_windows"]==0
+    assert h["synthesis_base_cost"]["status"]=="WAITING_EVIDENCE"

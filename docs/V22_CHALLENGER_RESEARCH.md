@@ -106,3 +106,7 @@ Source file SHA256 (reproducibility):
 
 ## Operation and monitoring
 Hourly tracker writes challenger_evidence.json, challenger_report.json and separate initial challenger_archive_report.json to state; module failure and coverage are monitored. Market closed distinct from missing. Latest per-rule availability and exact/pending/expired label counts remain visible. No new paid API or job; existing sample and OHLCV reused. The original 30-day and V2 frozen experiments are not overwritten.
+
+### Separate prospective pair-cost study
+
+The existing frozen stress-only pair catalog and receipt hashes are unchanged. The hourly tracker now preregisters a separate hypothesis under `synthesis_base_cost_registration`. Only newly captured, tagged rows with exact endpoints qualify; older evidence isn't relabeled or backfilled. The published `synthesis_base_cost` report compares modeled 5 bp round-trip (the existing base-method 5 bp sensitivity assumption) and 10 bp round-trip (2×) using identical non-overlapping windows and both component controls. This cost is an assumption, not a measured fill, commission, funding, borrow, or slippage estimate by asset. A positive 1× screen needs the existing 100-active minimum, both component controls, and positive chronological thirds; 2× is reported independently. This is a research screen, not independent confirmation, a second-stage candidate enrollment, PAPER approval, or an order. Sparse evidence stays `WAITING_EVIDENCE`.

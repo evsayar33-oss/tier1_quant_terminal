@@ -285,7 +285,7 @@ def aggregate_independent(rows,prior=None):
     return out
 
 
-def summary(rows, now, mode, synthesis_registration=None):
+def summary(rows, now, mode, synthesis_registration=None, base_cost_registration=None):
     result = {}
     for asset in SYMBOLS:
         ar = sorted((r for r in rows if r["asset"]==asset),key=lambda r:r["observed"])
@@ -332,6 +332,9 @@ def summary(rows, now, mode, synthesis_registration=None):
             if synthesis_registration is not None:
                 data["horizons"][str(h)]["synthesis"]=synthesis.evaluate_windows(
                     known,tuple(RULES),synthesis_registration,h)
+            if base_cost_registration is not None:
+                data["horizons"][str(h)]["synthesis_base_cost"]=synthesis.evaluate_base_cost_windows(
+                    known,tuple(RULES),base_cost_registration,h)
         result[asset]=data
     return {"method":METHOD,"registry_sha256":REGISTRY,"logic_version":LOGIC_VERSION,"label_schema":SCHEMA,
             "status":"RESEARCH_ONLY","mode":mode,"as_of":utc(now).isoformat(),"rules":RULES,
@@ -363,6 +366,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     independent_reservations=saved.get("independent_reservations",{})
     independent_archive=saved.get("independent_archive",{})
     synthesis_registration=synthesis.registration(tuple(RULES),now,saved.get("synthesis_registration"))
+    base_cost_registration=synthesis.base_cost_registration(tuple(RULES),now,saved.get("synthesis_base_cost_registration"))
     high=higher.initialize(tuple(RULES),HORIZONS,now,saved.get("higher_order"))
     settle(rows,frames,now)
     higher.settle(high,frames,now)
@@ -383,6 +387,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
             reserve_slots(rec,reservations)
             reserve_independent(rec,independent_reservations)
             rec["synthesis_catalog_sha256"]=synthesis_registration["catalog_sha256"]
+            rec["synthesis_base_cost_sha256"]=base_cost_registration["catalog_sha256"]
             rows.append(rec)
             higher.observe(high,rec)
         current[asset]={"eligibility":status,"available":sum(x is not None for x in rec["signals"]),"total":len(RULES) if asset in ("BTC","ETH") else len(RULES)-len(FLOW_RULES)}
@@ -397,11 +402,12 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         else:archiveable.append(r)
     independent_archive=aggregate_independent(archiveable,independent_archive)
     rows=sorted(retained,key=lambda r:r["observed"])
-    result=summary(rows,now,"PROSPECTIVE",synthesis_registration)
+    result=summary(rows,now,"PROSPECTIVE",synthesis_registration,base_cost_registration)
     result["independent_rule_windows"]=aggregate_independent(rows,independent_archive)
     result["independent_rule_scope"]="First-seen per-method windows, all known base methods; no acceptance"
     result["higher_order"]=higher.summarize(high,tuple(SYMBOLS))
     result["synthesis_registration"]=synthesis_registration
+    result["synthesis_base_cost_registration"]=base_cost_registration
     result["synthesis_scope"]="All frozen base-rule pairs, four modes; first-seen exact windows only; retained ledger replay, descriptive only"
     result["current"]=current
     missing_windows={}
@@ -411,7 +417,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}
