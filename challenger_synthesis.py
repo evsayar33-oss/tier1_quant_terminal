@@ -9,6 +9,9 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+from bisect import bisect_right
+from collections import Counter
+from evidence_windows import utc, window
 import numpy as np
 import pandas as pd
 
@@ -19,6 +22,11 @@ BASE_COST_VERSION="T1_PAIR_BASE_COST_PROSPECTIVE_V1"
 BASE_COST_BPS=5.0
 BASE_COST_BASIS="MODELED_FIXED_ROUND_TRIP_EXISTING_5BPS_SENSITIVITY_NOT_OBSERVED_FILLS"
 MIN_ACTIVE=100
+SHADOW_VERSION="T1_PAIR_BASE_COST_SHADOW_V1"
+SHADOW_ACTIVE_LIMIT=192
+SHADOW_ADMISSIONS_PER_CYCLE=24
+SHADOW_MAX_DAYS=365
+SHADOW_COHORT_ACTIVE=(34,33,33)
 
 
 def catalog(names):
@@ -72,10 +80,10 @@ def evaluate_windows(known,names,registered,horizon):
     return _evaluate(known,names,registered,horizon,STRESS_BPS,"stress","synthesis_catalog_sha256")
 
 
-def evaluate_base_cost_windows(known,names,registered,horizon):
+def evaluate_base_cost_windows(known,names,registered,horizon,*,qualifying=None):
     """Report 1× and 2× on precisely the same new preregistered cohort."""
     key="synthesis_base_cost_sha256"
-    base=_evaluate(known,names,registered,horizon,registered["base_cost_bps"],"base",key)
+    base=_evaluate(known,names,registered,horizon,registered["base_cost_bps"],"base",key,qualifying=qualifying)
     stress=_evaluate(known,names,registered,horizon,registered["stress_cost_bps"],"stress",key)
     qualified=base["rules_at_least_100_active"]
     return {"status":("BASE_COST_POSITIVE_RESEARCH_SCREEN" if base["rules_positive_both_components_base"]
@@ -86,7 +94,7 @@ def evaluate_base_cost_windows(known,names,registered,horizon):
             "independent_confirmation":False,"paper_approved":False,"live_allowed":False}
 
 
-def _evaluate(known,names,registered,horizon,cost,scenario,registry_key):
+def _evaluate(known,names,registered,horizon,cost,scenario,registry_key,*,qualifying=None):
     metric=f"mean_{scenario}_bps_per_matched_window"
     positives=f"rules_positive_both_components_{scenario}"
     registry=catalog(names)
@@ -125,9 +133,117 @@ def _evaluate(known,names,registered,horizon,cost,scenario,registry_key):
     qualified=[r for r in receipts if r["active"]>=MIN_ACTIVE]
     positive=[r for r in qualified if r[metric]>0 and
               r["excess_a"]>0 and r["excess_b"]>0 and all(v is not None and v>0 for v in r["thirds_bps"])]
+    if qualifying is not None:
+        qualifying.extend((r["a"],r["b"],r["mode"]) for r in positive)
     top=sorted(qualified,key=lambda r:(-min(r["excess_a"],r["excess_b"]),r["a"],r["b"],r["mode"]))[:10]
     return {"registered_pairs":len(registry),"registered_exact_windows":n,
             "rules_with_valid":sum(r["valid"]>0 for r in receipts),
             "rules_with_active":sum(r["active"]>0 for r in receipts),
             "rules_at_least_100_active":len(qualified),positives:len(positive),
             "details_sha256":digest(receipts),"best_descriptive":top,"paper_approved":False,"live_allowed":False}
+
+
+def shadow_budget(state):
+    active=sum(r["status"] in ("REGISTERED","OBSERVING")
+               for group in state.values() for r in group["tests"].values())
+    return {"remaining":min(SHADOW_ADMISSIONS_PER_CYCLE,max(0,SHADOW_ACTIVE_LIMIT-active))}
+
+
+def _variant(policy_sha,asset,horizon,spec,registered):
+    return digest([SHADOW_VERSION,policy_sha,asset,horizon,spec,registered,
+                   SHADOW_COHORT_ACTIVE,SHADOW_MAX_DAYS])
+
+
+def _advance_shadow(candidate,spec,rows,times,names,base,horizon,now):
+    if candidate["status"] not in ("REGISTERED","OBSERVING"):
+        return
+    reg=utc(candidate["registered_utc"])
+    deadline=reg+pd.Timedelta(days=SHADOW_MAX_DAYS)
+    positions={v:i for i,v in enumerate(names)}
+    ia,ib=positions[spec[0]],positions[spec[1]]
+    ix=bisect_right(times,utc(candidate["cursor_utc"]))
+    blocked=False
+    for pos in range(ix,len(rows)):
+        row=rows[pos]
+        t=times[pos]
+        if t>=deadline:
+            break
+        if row.get("synthesis_base_cost_sha256")!=base["catalog_sha256"]:
+            continue
+        label=row["labels"].get(str(horizon),{})
+        status=label.get("status","PENDING")
+        if status=="PENDING":
+            blocked=True
+            break
+        candidate["cursor_utc"]=t.isoformat()
+        if status!="EXACT":
+            candidate["missing"]+=1
+            continue
+        start,end=window(t,horizon)
+        if (utc(label["start"])!=start or utc(label["end"])!=end
+                or not end+pd.Timedelta(hours=1)<=utc(label["graded_at"])<=now):
+            raise ValueError("Invalid first-seen exact shadow endpoint")
+        a,b=row["signals"][ia],row["signals"][ib]
+        if a not in (-1,0,1) or b not in (-1,0,1):
+            candidate["undefined"]+=1
+            continue
+        v=float(signals(np.asarray([a]),np.asarray([b]),spec[2])[0])
+        gross=float(label["log_return"])*10000
+        if not np.isfinite(gross):
+            raise ValueError("Nonfinite exact shadow return")
+        net=v*gross-abs(v)*base["base_cost_bps"]
+        net_stress=v*gross-abs(v)*base["stress_cost_bps"]
+        ea=net-a*gross+abs(a)*base["base_cost_bps"]
+        eb=net-b*gross+abs(b)*base["base_cost_bps"]
+        # Three consecutive blocks locked at 34/33/33 active signals; matched
+        # neutral rows count in net metrics but do not complete a block.
+        index=0 if candidate["active"]<34 else (1 if candidate["active"]<67 else 2)
+        block=candidate["blocks"][index]
+        for j,value in enumerate((1,int(v!=0),net,ea,eb,net_stress)):
+            block[j]+=value
+        candidate["active"]+=int(v!=0)
+        candidate["first_exact_observed_utc"]=candidate["first_exact_observed_utc"] or t.isoformat()
+        candidate["evidence_sha256"]=digest([candidate["evidence_sha256"],t.isoformat(),a,b,v,label])
+        candidate["status"]="OBSERVING"
+        if candidate["active"]==sum(SHADOW_COHORT_ACTIVE):
+            totals=[sum(b[i] for b in candidate["blocks"]) for i in range(6)]
+            passed=all(b[2]>0 for b in candidate["blocks"]) and totals[3]>0 and totals[4]>0
+            candidate["status"]="SHADOW_1X_POSITIVE" if passed else "SHADOW_1X_NOT_CONFIRMED"
+            break
+    if candidate["status"] in ("REGISTERED","OBSERVING") and not blocked and now>deadline+pd.Timedelta(hours=horizon+98):
+        candidate["status"]="SHADOW_INSUFFICIENT_EVIDENCE"
+
+
+def advance_shadow(state,budget,asset,horizon,rows,names,base,qualifying,screen_hash,now):
+    """Preregister screen-positive pairs and observe only future exact windows."""
+    now=utc(now)
+    group=state.setdefault(asset+"/"+str(horizon),{"waiting":{},"tests":{}})
+    waiting,tests=group["waiting"],group["tests"]
+    for spec in qualifying:
+        key="/".join(spec)
+        if key not in waiting and key not in tests:
+            waiting[key]=[now.isoformat(),screen_hash]
+    # Order by first actual qualification, then stable key; keep backlog.
+    for key in sorted(waiting,key=lambda k:(waiting[k][0],k))[:budget["remaining"]]:
+        qualified_utc,screen=waiting.pop(key)
+        registered=now.isoformat()
+        tests[key]={"variant_sha256":_variant(base["catalog_sha256"],asset,horizon,key,registered),
+                    "registered_utc":registered,"qualified_utc":qualified_utc,
+                    "qualifying_details_sha256":screen,"cursor_utc":registered,
+                    "status":"REGISTERED","active":0,"missing":0,"undefined":0,
+                    "first_exact_observed_utc":None,"evidence_sha256":digest([]),
+                    "blocks":[[0,0,0.,0.,0.,0.] for _ in SHADOW_COHORT_ACTIVE]}
+        budget["remaining"]-=1
+    times=[utc(r["observed"]) for r in rows]
+    for key,candidate in tests.items():
+        expected=_variant(base["catalog_sha256"],asset,horizon,key,candidate["registered_utc"])
+        if candidate["variant_sha256"]!=expected:
+            raise ValueError("Frozen pair shadow policy or identity changed")
+        _advance_shadow(candidate,key.split("/"),rows,times,names,base,horizon,now)
+    status=Counter(c["status"] for c in tests.values())
+    recent=sorted(tests,key=lambda k:(tests[k]["registered_utc"],k),reverse=True)[:10]
+    return {"version":SHADOW_VERSION,"status_counts":dict(status),"waiting":len(waiting),
+            "candidate_count":len(tests),"active_target":sum(SHADOW_COHORT_ACTIVE),
+            "maximum_calendar_days":SHADOW_MAX_DAYS,
+            "latest":[{"rule":k,**tests[k]} for k in recent],
+            "paper_approved":False,"live_allowed":False,"trade_authorized":False}

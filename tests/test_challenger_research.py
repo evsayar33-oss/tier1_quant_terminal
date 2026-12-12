@@ -203,3 +203,59 @@ def test_challenger_cycle_registers_new_base_cost_lane_without_backfill(tmp_path
     assert h["synthesis"]["registered_exact_windows"]==1
     assert h["synthesis_base_cost"]["base_1x"]["registered_exact_windows"]==0
     assert h["synthesis_base_cost"]["status"]=="WAITING_EVIDENCE"
+
+
+def test_qualified_pair_shadow_starts_after_registration_and_counts_once():
+    import challenger_synthesis as s
+    from evidence_windows import window
+    names=("a","b")
+    t=pd.Timestamp("2026-12-13T00:00:00Z")
+    reg=s.base_cost_registration(names,t-pd.Timedelta(days=365))
+    qualified=[]
+    def example(observed, first, second, raw, pending=False):
+        start,end=window(observed,4)
+        label={"status":"PENDING"} if pending else {
+            "status":"EXACT","start":start.isoformat(),"end":end.isoformat(),
+            "graded_at":(end+pd.Timedelta(hours=1)).isoformat(),"log_return":raw}
+        return {"observed":observed.isoformat(),"signals":[first,second],"labels":{"4":label},
+                "synthesis_base_cost_sha256":reg["catalog_sha256"]}
+    src=[example(t+pd.Timedelta(hours=4*i),1,-1 if i%2==0 else 1,.0008 if i%2==0 else -.0004)
+         for i in range(-240,0)]
+    comparison=s.evaluate_base_cost_windows(src,names,reg,4,qualifying=qualified)
+    assert comparison["stress_2x"]["rules_positive_both_components_stress"]==0
+    assert qualified==[("a","b","opposed_confirmation")]
+    receipt=comparison["base_1x"]["details_sha256"]
+    state={}
+    result=s.advance_shadow(state,s.shadow_budget(state),"BTC",4,src,names,reg,qualified,receipt,t)
+    assert result["status_counts"]=={"REGISTERED":1} and result["latest"][0]["active"]==0
+    assert result["latest"][0]["qualifying_details_sha256"]==receipt
+    mature=[example(t+pd.Timedelta(hours=4*i),1,-1 if i%2 else 1,.0008 if i%2 else -.0004)
+            for i in range(1,201)]
+    result=s.advance_shadow(state,s.shadow_budget(state),"BTC",4,src+mature[:80],names,reg,qualified,receipt,t+pd.Timedelta(days=15))
+    assert result["status_counts"]=={"OBSERVING":1}
+    assert result["latest"][0]["active"]==40
+    result2=s.advance_shadow(state,s.shadow_budget(state),"BTC",4,src+mature[:80],names,reg,qualified,receipt,t+pd.Timedelta(days=15))
+    assert result2==result
+    result=s.advance_shadow(state,s.shadow_budget(state),"BTC",4,src+mature,names,reg,qualified,receipt,t+pd.Timedelta(days=40))
+    assert result["status_counts"]=={"SHADOW_1X_POSITIVE":1}
+    current=result["latest"][0]
+    assert [b[1] for b in current["blocks"]]==[34,33,33]
+    assert sum(b[5] for b in current["blocks"])<0
+    assert not result["trade_authorized"] and not result["live_allowed"]
+
+
+def test_shadow_budget_retains_unregistered_qualifiers_without_retroactive_start():
+    import challenger_synthesis as s
+    t=pd.Timestamp("2026-12-13T00:00:00Z")
+    names=("a","b")
+    reg=s.base_cost_registration(names,t)
+    qualified=[("a","b","agreement"),("a","b","opposed_confirmation")]
+    state={}
+    out=s.advance_shadow(state,{"remaining":1},"BTC",4,[],names,reg,qualified,"hash",t)
+    assert out["candidate_count"]==1 and out["waiting"]==1
+    later=t+pd.Timedelta(hours=1)
+    out=s.advance_shadow(state,{"remaining":1},"BTC",4,[],names,reg,[],"later",later)
+    assert out["candidate_count"]==2 and out["waiting"]==0
+    assert out["latest"][0]["registered_utc"]==later.isoformat()
+    assert out["latest"][0]["qualified_utc"]==t.isoformat()
+    assert all(not x["first_exact_observed_utc"] for x in out["latest"])
