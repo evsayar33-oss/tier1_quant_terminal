@@ -285,8 +285,9 @@ def aggregate_independent(rows,prior=None):
     return out
 
 
-def summary(rows, now, mode, synthesis_registration=None, base_cost_registration=None):
+def summary(rows, now, mode, synthesis_registration=None, base_cost_registration=None, shadow=None):
     result = {}
+    budget=synthesis.shadow_budget(shadow) if shadow is not None else None
     for asset in SYMBOLS:
         ar = sorted((r for r in rows if r["asset"]==asset),key=lambda r:r["observed"])
         recent=[r for r in ar if r["eligibility"]=="FRESH"][-24:]
@@ -333,8 +334,14 @@ def summary(rows, now, mode, synthesis_registration=None, base_cost_registration
                 data["horizons"][str(h)]["synthesis"]=synthesis.evaluate_windows(
                     known,tuple(RULES),synthesis_registration,h)
             if base_cost_registration is not None:
-                data["horizons"][str(h)]["synthesis_base_cost"]=synthesis.evaluate_base_cost_windows(
-                    known,tuple(RULES),base_cost_registration,h)
+                qualifying=[] if shadow is not None else None
+                compare=synthesis.evaluate_base_cost_windows(
+                    known,tuple(RULES),base_cost_registration,h,qualifying=qualifying)
+                data["horizons"][str(h)]["synthesis_base_cost"]=compare
+                if shadow is not None:
+                    data["horizons"][str(h)]["synthesis_forward_shadow"]=synthesis.advance_shadow(
+                        shadow,budget,asset,h,sampled,tuple(RULES),base_cost_registration,
+                        qualifying,compare["base_1x"]["details_sha256"],now)
         result[asset]=data
     return {"method":METHOD,"registry_sha256":REGISTRY,"logic_version":LOGIC_VERSION,"label_schema":SCHEMA,
             "status":"RESEARCH_ONLY","mode":mode,"as_of":utc(now).isoformat(),"rules":RULES,
@@ -402,7 +409,8 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         else:archiveable.append(r)
     independent_archive=aggregate_independent(archiveable,independent_archive)
     rows=sorted(retained,key=lambda r:r["observed"])
-    result=summary(rows,now,"PROSPECTIVE",synthesis_registration,base_cost_registration)
+    shadow=saved.get("synthesis_forward_shadow",{})
+    result=summary(rows,now,"PROSPECTIVE",synthesis_registration,base_cost_registration,shadow)
     result["independent_rule_windows"]=aggregate_independent(rows,independent_archive)
     result["independent_rule_scope"]="First-seen per-method windows, all known base methods; no acceptance"
     result["higher_order"]=higher.summarize(high,tuple(SYMBOLS))
@@ -417,7 +425,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"synthesis_forward_shadow":shadow,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}
