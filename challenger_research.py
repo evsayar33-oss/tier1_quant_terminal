@@ -318,6 +318,8 @@ def summary(rows, now, mode, synthesis_registration=None, base_cost_registration
                 matched=[((s-base)*ret*10000) for s,ret,base in active if base is not None]
                 valid_count=sum(r["signals"][i] is not None for r in registered)
                 metrics[k]={"n":n,"available":valid_count,"neutral":valid_count-n,"missing":len(registered)-valid_count,"pre_registration_rows":len(known)-len(registered),
+                            "active_window_fraction":round(n/valid_count,6) if valid_count else None,
+                            "net_bps_per_available_window":{str(c):round(float((raw.sum()-n*c)/valid_count),3) for c in (2,5,10)} if valid_count else {},
                             "hit":round(float((raw>0).mean()),4) if n else None,
                             "mean_bps":round(float(raw.mean()),3) if n else None,
                             "cost_sensitivity_bps":{str(c):round(float(raw.mean()-c),3) for c in (2,5,10)} if n else {},
