@@ -396,7 +396,7 @@ def recovery_replay(rows,frames,prior=None):
             if label.get("status")!="EXACT":continue
             rule_slots=r.get("rule_slots",{}).get(str(h),[])
             allowed=set(RULES if h in r.get("slots",[]) else rule_slots)
-            active=[(RULES[i],side) for i,side in enumerate(r["signals"]) if side in (-1,1) and RULES[i] in allowed]
+            active=[(rule,side) for rule,side in zip(RULES,r["signals"]) if side in (-1,1) and rule in allowed]
             if not active:continue
             start,end=window(r["observed"],h)
             frame=cache.get(r["asset"])
