@@ -381,6 +381,49 @@ def exit_replay(rows,frames):
     return {"current_vintage_replay_only":True,"roundtrip_cost_bps":5,"missing_or_revised_windows":missing,"groups":exit_report(book)}
 
 
+def recovery_replay(rows,frames,prior=None):
+    """Fixed original registered entry/endpoint. Exact source paths only.
+    All cohorts are retrospective, including the losing subset (not a signal).
+    The archive accumulator is updated exactly once when rows are retired.
+    """
+    import copy
+    out=copy.deepcopy(prior or {"schema":"RECOVERY_V1","book":{},"matched":0,"missing_or_revised":0})
+    cache={asset:bars(frame,["Open","Close"]) for asset,frame in frames.items()}
+    for r in rows:
+        if r["eligibility"]!="FRESH":continue
+        for h in HORIZONS:
+            label=r["labels"].get(str(h),{})
+            if label.get("status")!="EXACT":continue
+            rule_slots=r.get("rule_slots",{}).get(str(h),[])
+            allowed=set(RULES if h in r.get("slots",[]) else rule_slots)
+            active=[(RULES[i],side) for i,side in enumerate(r["signals"]) if side in (-1,1) and RULES[i] in allowed]
+            if not active:continue
+            start,end=window(r["observed"],h)
+            frame=cache.get(r["asset"])
+            if frame is None:out["missing_or_revised"]+=1;continue
+            path=frame.reindex(pd.date_range(start,end,freq="h"))
+            o=path.Open.to_numpy(dtype=float);c=path.Close.to_numpy(dtype=float)[:-1]
+            if not (np.isfinite(o).all() and np.isfinite(c).all() and (o>0).all() and (c>0).all()):
+                out["missing_or_revised"]+=1;continue
+            if not np.isclose(np.log(o[-1]/o[0]),label["log_return"],rtol=1e-8,atol=1e-10):
+                out["missing_or_revised"]+=1;continue
+            out["matched"]+=1
+            by_side={side:compare_exits(side*(c/o[0]-1),side*(o/o[0]-1),.0005) for side in (-1,1)}
+            for rule,side in active:
+                key="/".join([r["asset"],rule,str(side),str(h)])
+                add_exits(out["book"],key+"/all",by_side[side])
+                if side*(o[-1]/o[0]-1)-.0005<=0:
+                    add_exits(out["book"],key+"/original_nonpositive_diagnostic",by_side[side])
+    return out
+
+
+def recovery_summary(state):
+    return {"research_only":True,"untouched_oos":False,"not_portfolio_return":True,
+            "original_nonpositive_is_outcome_conditioned":True,
+            "matched":state["matched"],"missing_or_revised":state["missing_or_revised"],
+            "groups":exit_report(state["book"])}
+
+
 def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, report=REPORT):
     now=utc(now or now_utc())
     path=Path(ledger)
@@ -431,6 +474,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
             retained.insert(0,r)
         else:archiveable.append(r)
     independent_archive=aggregate_independent(archiveable,independent_archive)
+    recovery_archive=recovery_replay(archiveable,frames,saved.get("recovery_archive"))
     rows=sorted(retained,key=lambda r:r["observed"])
     shadow=saved.get("synthesis_forward_shadow",{})
     result=summary(rows,now,"PROSPECTIVE",synthesis_registration,base_cost_registration,shadow)
@@ -441,6 +485,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     result["synthesis_base_cost_registration"]=base_cost_registration
     result["synthesis_scope"]="All frozen base-rule pairs, four modes; first-seen exact windows only; retained ledger replay, descriptive only"
     result["exit_replay"]=exit_replay(rows,frames)
+    result["strategy_recovery"]=recovery_summary(recovery_replay(rows,frames,recovery_archive))
     result["current"]=current
     missing_windows={}
     for asset in SYMBOLS:
@@ -449,7 +494,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"synthesis_forward_shadow":shadow,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"synthesis_forward_shadow":shadow,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high,"recovery_archive":recovery_archive},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}
@@ -478,5 +523,6 @@ def bootstrap(directory, now, *, report):
             rows.append(rec)
     settle(rows,frames,utc(now))
     result=summary(rows,now,"HISTORICAL_EXPLORATORY_NOT_FORWARD")
+    result["strategy_recovery"]=recovery_summary(recovery_replay(rows,frames))
     atomic_write_json(str(report),result,indent=2)
     return result

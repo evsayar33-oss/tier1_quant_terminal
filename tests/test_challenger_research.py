@@ -272,3 +272,16 @@ def test_selective_activity_counts_flat_not_missing():
     assert m["active_window_fraction"]==.5
     assert m["net_bps_per_available_window"]["5"]==47.5
     assert m["missing"]==1
+
+
+def test_recovery_keeps_original_negative_cohort_and_checks_endpoint():
+    x=frame(100);t=x.index[10];r=c.make_row("BTC",t,"FRESH",{c.RULES[0]:-1})
+    r["slots"]=[4,24,72];c.settle([r],{"BTC":x},x.index[-1])
+    saved=c.recovery_replay([r],{"BTC":x})
+    assert saved["matched"]==3
+    assert any(k.endswith("/24/all") for k in saved["book"])
+    assert c.recovery_replay([],{"BTC":x},saved)==saved
+    broken=x.copy();start,end=window(t,24);broken.loc[end,"Open"]*=1.1
+    check=c.recovery_replay([r],{"BTC":broken})
+    assert check["missing_or_revised"]>=1
+    assert r["slots"]==[4,24,72]
