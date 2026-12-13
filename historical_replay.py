@@ -373,7 +373,8 @@ def _run_replay_inner(cache_dir, out_dir, days, step_hours, max_cycles, end):
         closes = {a: _close_series(StatefulAdaptiveController._asset_df(g.grid_1h, a)) for a in ASSET_MATRICES}
         panel = WFO.build_panel(factor_rows, meta_rows, closes)
         if not panel.empty:
-            panel.to_csv(os.path.join(out_dir, "factor_panel.csv.gz"), index=False, compression="gzip")
+            from panel_storage import write_panel
+            write_panel(panel, os.path.join(out_dir, "factor_panel.csv.gz"))
         learned = WFO.optimize(panel)
         learned["short_term"] = WFO.optimize_short_term(panel)
         learned["replay_window"] = {"start": str(times[0]) if times else None, "end": str(times[-1]) if times else None,
