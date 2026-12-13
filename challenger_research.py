@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from config import ASSET_MATRICES, LOGIC_VERSION, is_directional
+from exit_policy_research import compare as compare_exits, add as add_exits, report as exit_report
 from evidence_windows import SCHEMA, bars, fresh_frame, grade_endpoint, utc, window
 from state_schema import atomic_write_json
 import challenger_synthesis as synthesis
@@ -360,6 +361,26 @@ def settle(rows, frames, now):
             if v["status"]!="PENDING": r["labels"][str(h)]=v
 
 
+def exit_replay(rows,frames):
+    """Only exact four-hour retained windows, current price vintage, no new forward proof."""
+    book={};missing=0
+    cache={asset:bars(frame,["Open","Close"]) for asset,frame in frames.items()}
+    for r in rows:
+        if r["eligibility"]!="FRESH" or 4 not in r.get("slots",[]) or r["labels"].get("4",{}).get("status")!="EXACT":continue
+        start,end=window(r["observed"],4)
+        frame=cache.get(r["asset"])
+        if frame is None:missing+=1;continue
+        path=frame.reindex(pd.date_range(start,end,freq="h"))
+        o=path.Open.to_numpy(dtype=float);c=path.Close.to_numpy(dtype=float)[:-1]
+        if not (np.isfinite(o).all() and np.isfinite(c).all() and (o>0).all() and (c>0).all()):missing+=1;continue
+        if not np.isclose(np.log(o[-1]/o[0]),r["labels"]["4"]["log_return"],rtol=1e-8,atol=1e-10):missing+=1;continue
+        for side in (-1,1):
+            result=compare_exits(side*(c/o[0]-1),side*(o/o[0]-1),.0005)
+            for i,signal in enumerate(r["signals"]):
+                if signal==side:add_exits(book,r["asset"]+"/"+RULES[i]+"/"+str(side),result)
+    return {"current_vintage_replay_only":True,"roundtrip_cost_bps":5,"missing_or_revised_windows":missing,"groups":exit_report(book)}
+
+
 def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, report=REPORT):
     now=utc(now or now_utc())
     path=Path(ledger)
@@ -419,6 +440,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     result["synthesis_registration"]=synthesis_registration
     result["synthesis_base_cost_registration"]=base_cost_registration
     result["synthesis_scope"]="All frozen base-rule pairs, four modes; first-seen exact windows only; retained ledger replay, descriptive only"
+    result["exit_replay"]=exit_replay(rows,frames)
     result["current"]=current
     missing_windows={}
     for asset in SYMBOLS:
