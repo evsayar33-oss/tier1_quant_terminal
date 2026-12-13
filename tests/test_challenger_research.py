@@ -259,3 +259,16 @@ def test_shadow_budget_retains_unregistered_qualifiers_without_retroactive_start
     assert out["latest"][0]["registered_utc"]==later.isoformat()
     assert out["latest"][0]["qualified_utc"]==t.isoformat()
     assert all(not x["first_exact_observed_utc"] for x in out["latest"])
+
+
+def test_selective_activity_counts_flat_not_missing():
+    now=pd.Timestamp("2026-12-01T12:00:00Z")
+    rows=[]
+    for i,signal in enumerate((1,0,None)):
+        row=c.make_row("BTC",now+pd.Timedelta(hours=4*i),"FRESH",{"mom4_z05":signal})
+        row["slots"]=[4];row["labels"]={"4":{"status":"EXACT","log_return":.01}}
+        rows.append(row)
+    m=c.summary(rows,now,"PROSPECTIVE")["assets"]["BTC"]["horizons"]["4"]["rules"]["mom4_z05"]
+    assert m["active_window_fraction"]==.5
+    assert m["net_bps_per_available_window"]["5"]==47.5
+    assert m["missing"]==1
