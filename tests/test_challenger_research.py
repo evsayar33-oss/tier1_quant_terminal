@@ -285,3 +285,20 @@ def test_recovery_keeps_original_negative_cohort_and_checks_endpoint():
     check=c.recovery_replay([r],{"BTC":broken})
     assert check["missing_or_revised"]>=1
     assert r["slots"]==[4,24,72]
+
+def test_positive_pair_evolution_admits_original_first():
+    import pandas as pd
+    import challenger_synthesis as s
+    now=pd.Timestamp("2026-12-13T12:00:00Z")
+    names=("a","b")
+    base=s.base_cost_registration(names,now)
+    state={};budget={"remaining":2}
+    result=s.advance_shadow(state,budget,"BTC",4,[],names,base,
+                           [("a","b","agreement")],"a"*64,now,evolve=True)
+    group=state["BTC/4"]
+    assert "a/b/agreement" in group["tests"]
+    assert "research_lineage" not in group["tests"]["a/b/agreement"]
+    assert len(group["tests"])==2 and len(group["waiting"])==2
+    child=next(v for k,v in group["tests"].items() if k!="a/b/agreement")
+    assert child["research_lineage"]["parent"]=="a/b/agreement"
+    assert child["active"]==0 and child["cursor_utc"]==now.isoformat()
