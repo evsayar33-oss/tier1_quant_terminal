@@ -214,7 +214,7 @@ def _advance_shadow(candidate,spec,rows,times,names,base,horizon,now):
         candidate["status"]="SHADOW_INSUFFICIENT_EVIDENCE"
 
 
-def advance_shadow(state,budget,asset,horizon,rows,names,base,qualifying,screen_hash,now):
+def advance_shadow(state,budget,asset,horizon,rows,names,base,qualifying,screen_hash,now,*,evolve=False):
     """Preregister screen-positive pairs and observe only future exact windows."""
     now=utc(now)
     group=state.setdefault(asset+"/"+str(horizon),{"waiting":{},"tests":{}})
@@ -223,8 +223,22 @@ def advance_shadow(state,budget,asset,horizon,rows,names,base,qualifying,screen_
         key="/".join(spec)
         if key not in waiting and key not in tests:
             waiting[key]=[now.isoformat(),screen_hash]
-    # Order by first actual qualification, then stable key; keep backlog.
-    for key in sorted(waiting,key=lambda k:(waiting[k][0],k))[:budget["remaining"]]:
+    origins=group.setdefault("evolution_origins",{})
+    # The positive base-cost screen is development evidence for a new
+    # prospective shadow, never the existing shadow's later result.
+    # Sibling modes already belong to the immutable pair catalogue.
+    if evolve:
+        for a,b,mode in qualifying:
+            parent="/".join((a,b,mode))
+            for sibling in MODES:
+                if sibling==mode:continue
+                key="/".join((a,b,sibling))
+                if key not in waiting and key not in tests:
+                    waiting[key]=[now.isoformat(),screen_hash]
+                    origins[key]={"parent":parent,"mutation":"sibling_mode","selection":"positive_development_screen"}
+    # Independently qualified candidates keep priority. Spare admissions
+    # advance evolutionary siblings without displacing existing exploration.
+    for key in sorted(waiting,key=lambda k:(k in origins,waiting[k][0],k))[:budget["remaining"]]:
         qualified_utc,screen=waiting.pop(key)
         registered=now.isoformat()
         tests[key]={"variant_sha256":_variant(base["catalog_sha256"],asset,horizon,key,registered),
@@ -233,6 +247,7 @@ def advance_shadow(state,budget,asset,horizon,rows,names,base,qualifying,screen_
                     "status":"REGISTERED","active":0,"missing":0,"undefined":0,
                     "first_exact_observed_utc":None,"evidence_sha256":digest([]),
                     "blocks":[[0,0,0.,0.,0.,0.] for _ in SHADOW_COHORT_ACTIVE]}
+        if key in origins:tests[key]["research_lineage"]=origins.pop(key)
         budget["remaining"]-=1
     times=[utc(r["observed"]) for r in rows]
     for key,candidate in tests.items():
@@ -243,7 +258,7 @@ def advance_shadow(state,budget,asset,horizon,rows,names,base,qualifying,screen_
     status=Counter(c["status"] for c in tests.values())
     recent=sorted(tests,key=lambda k:(tests[k]["registered_utc"],k),reverse=True)[:10]
     return {"version":SHADOW_VERSION,"status_counts":dict(status),"waiting":len(waiting),
-            "candidate_count":len(tests),"active_target":sum(SHADOW_COHORT_ACTIVE),
+            "candidate_count":len(tests),"evolution_waiting":len(origins),"active_target":sum(SHADOW_COHORT_ACTIVE),
             "maximum_calendar_days":SHADOW_MAX_DAYS,
             "latest":[{"rule":k,**tests[k]} for k in recent],
             "paper_approved":False,"live_allowed":False,"trade_authorized":False}
