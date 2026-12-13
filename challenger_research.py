@@ -344,7 +344,7 @@ def summary(rows, now, mode, synthesis_registration=None, base_cost_registration
                 if shadow is not None:
                     data["horizons"][str(h)]["synthesis_forward_shadow"]=synthesis.advance_shadow(
                         shadow,budget,asset,h,sampled,tuple(RULES),base_cost_registration,
-                        qualifying,compare["base_1x"]["details_sha256"],now)
+                        qualifying,compare["base_1x"]["details_sha256"],now,evolve=True)
         result[asset]=data
     return {"method":METHOD,"registry_sha256":REGISTRY,"logic_version":LOGIC_VERSION,"label_schema":SCHEMA,
             "status":"RESEARCH_ONLY","mode":mode,"as_of":utc(now).isoformat(),"rules":RULES,
