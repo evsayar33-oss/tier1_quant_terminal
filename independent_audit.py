@@ -199,7 +199,7 @@ def observe(payload, store, now, manifest, price_rows=None, independent_prices=N
                       "model_stage": str(v.get("direction_stage") or ""),
                       "horizons": {}})
         added += 1
-    store["last_audit_utc"] = utc(now)
+    store["last_new_publication_audit_utc"] = utc(now)
     store["last_production_utc"] = utc(pub)
     store["last_production_records"] = perf.get("records_total")
     return added
@@ -329,6 +329,36 @@ def report(summary):
     return "\n".join(lines)
 
 
+def complete_audit(store, manifest, now, *, market_polled):
+    """Seal the actual audit cycle, not an invented new signal observation.
+
+    The legacy last_audit_utc was advanced only for a newly seen signal.
+    Preserve that clock separately; a closed admission window still has
+    independent price polls and settlement of already observed calls.
+    """
+    if "audit_clock_schema" not in store:
+        store.setdefault("last_new_publication_audit_utc",store.get("last_audit_utc"))
+    previous=store.get("last_audit_utc")
+    if previous and dt(previous)>now:
+        raise ValueError("AUDIT_CLOCK_OUT_OF_ORDER")
+    if market_polled:
+        if store.get("last_price_poll_utc")!=utc(now):
+            raise ValueError("AUDIT_PRICE_POLL_NOT_RECORDED")
+        # A poll attempt may fail for every asset. This is completion of an
+        # audit, NOT evidence of a valid price or a new signal.
+        store["last_audit_utc"]=utc(now)
+        store["audit_clock_schema"]="audit-cycle-v2"
+        store["last_audit_market_poll_attempted"]=True
+    summary=stats(store,manifest,now)
+    summary.update(audit_clock_schema=store.get("audit_clock_schema"),
+                   last_new_publication_audit_utc=store.get("last_new_publication_audit_utc"),
+                   last_audit_utc=store.get("last_audit_utc"),
+                   admission_window_closed=now>=dt(manifest["end_utc"]),
+                   audit_mode="INDEPENDENT_POLL" if market_polled else "OFFLINE_REPLAY",
+                   ledger_canonical_sha256=sha(store))
+    return summary
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--state", default="terminal_state.json")
@@ -354,7 +384,7 @@ def main():
         append_price_snapshots(store,now,prices)
     n=observe(payload,store,now,manifest,performance.get("records", []),prices)
     settle(store,now)
-    summary=stats(store,manifest,now)
+    summary=complete_audit(store,manifest,now,market_polled=not args.skip_market_fetch)
     save(args.audit,store)
     save(args.summary,summary)
     Path(args.report).parent.mkdir(parents=True,exist_ok=True)

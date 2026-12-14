@@ -2,7 +2,7 @@
 import copy
 import unittest
 from datetime import datetime, timedelta, timezone
-from independent_audit import observe, settle, stats, mcnemar_one_sided, append_price_snapshots, fetch_independent_prices
+from independent_audit import observe, settle, stats, mcnemar_one_sided, append_price_snapshots, fetch_independent_prices, complete_audit, sha
 
 T = datetime(2026,11,14,12,tzinfo=timezone.utc)
 M = {"start_utc":"2026-11-14T06:24:26+00:00",
@@ -97,6 +97,32 @@ class TestIndependentAudit(unittest.TestCase):
         got=fetch_independent_prices(T,Missing)
         self.assertEqual(set(got),{"SPX","NQ","XAU","XAG","BTC","ETH"})
         self.assertTrue(all(x["price"] is None for x in got.values()))
+
+    def test_closed_window_audit_clock_preserves_first_seen_and_prior_signal(self):
+        store={}
+        observe(payload(T),store,T,M,[px(T,100)])
+        prior=copy.deepcopy(store["calls"])
+        # Legacy ledger clock represents the last newly observed publication.
+        store.pop("last_new_publication_audit_utc")
+        store["last_audit_utc"]=T.isoformat()
+        end=datetime.fromisoformat(M["end_utc"])
+        now=end+timedelta(hours=2)
+        append_price_snapshots(store,now,{})
+        self.assertEqual(observe(payload(now),store,now,M,[]),0)
+        settle(store,now)
+        summary=complete_audit(store,M,now,market_polled=True)
+        self.assertEqual(summary["last_new_publication_audit_utc"],T.isoformat())
+        self.assertEqual(summary["as_of_utc"],store["last_audit_utc"])
+        self.assertTrue(summary["admission_window_closed"])
+        self.assertEqual(summary["ledger_canonical_sha256"],sha(store))
+        self.assertEqual(len(store["calls"]),len(prior))
+        self.assertEqual(store["calls"][0]["observed_utc"],prior[0]["observed_utc"])
+        self.assertIsNone(store["snapshots"][-1]["price"])
+        offline=complete_audit(store,M,now+timedelta(hours=1),market_polled=False)
+        self.assertEqual(offline["last_audit_utc"],summary["last_audit_utc"])
+        self.assertEqual(offline["audit_mode"],"OFFLINE_REPLAY")
+        with self.assertRaisesRegex(ValueError,"AUDIT_PRICE_POLL_NOT_RECORDED"):
+            complete_audit(store,M,now+timedelta(hours=1),market_polled=True)
 
     def test_exact_paired_p(self):
         self.assertAlmostEqual(mcnemar_one_sided(3,0),0.125)
