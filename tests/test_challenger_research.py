@@ -302,3 +302,14 @@ def test_positive_pair_evolution_admits_original_first():
     child=next(v for k,v in group["tests"].items() if k!="a/b/agreement")
     assert child["research_lineage"]["parent"]=="a/b/agreement"
     assert child["active"]==0 and child["cursor_utc"]==now.isoformat()
+
+
+def test_known_proxy_cannot_settle_exact_research_windows():
+    from evidence_windows import grade_endpoint, barrier_path, window
+    x=frame();t=x.index[40];start,end=window(t,4)
+    now=end+pd.Timedelta(hours=100)
+    assert grade_endpoint(x,t,4,now,contiguous=True)["status"]=="EXACT"
+    for attrs in ({"is_synthetic":True},{"is_real":False},{"status":"PROXY"},{"source_type":"PROXY"}):
+        bad=x.copy();bad.attrs.update(attrs)
+        assert grade_endpoint(bad,t,4,now,contiguous=True)["status"]=="MISSING_EXACT_WINDOW"
+        assert barrier_path(bad,t,4,now,1,1.)["status"]=="MISSING_CONTIGUOUS_PATH"
