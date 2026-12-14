@@ -26,7 +26,13 @@ def window(observed, hours):
 
 
 def bars(frame, columns):
-    if not isinstance(frame, pd.DataFrame) or frame.empty or not set(columns).issubset(frame.columns):
+    # Reject known proxy/synthetic data for all research marks, not only
+    # the live feature freshness check. Historical real bars may be old.
+    attrs=getattr(frame,"attrs",{})
+    invalid=(attrs.get("is_synthetic") or attrs.get("is_real") is False
+             or attrs.get("status") in ("MISSING","PROXY","UNAVAILABLE")
+             or attrs.get("source_type")=="PROXY")
+    if invalid or not isinstance(frame, pd.DataFrame) or frame.empty or not set(columns).issubset(frame.columns):
         return pd.DataFrame(columns=columns, index=pd.DatetimeIndex([], tz="UTC"))
     x = frame[list(columns)].copy()
     x.index = pd.to_datetime(x.index, utc=True, errors="coerce")
