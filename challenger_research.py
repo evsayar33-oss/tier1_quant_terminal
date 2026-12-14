@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from config import ASSET_MATRICES, LOGIC_VERSION, is_directional
-from exit_policy_research import compare as compare_exits, add as add_exits, report as exit_report
+from exit_policy_research import compare as compare_exits, compare_peer, add as add_exits, report as exit_report
 from evidence_windows import SCHEMA, bars, fresh_frame, grade_endpoint, utc, window
 from state_schema import atomic_write_json
 import challenger_synthesis as synthesis
@@ -375,7 +375,7 @@ def exit_replay(rows,frames):
         if not (np.isfinite(o).all() and np.isfinite(c).all() and (o>0).all() and (c>0).all()):missing+=1;continue
         if not np.isclose(np.log(o[-1]/o[0]),r["labels"]["4"]["log_return"],rtol=1e-8,atol=1e-10):missing+=1;continue
         for side in (-1,1):
-            result=compare_exits(side*(c/o[0]-1),side*(o/o[0]-1),.0005)
+            result=compare_peer(side*(c/o[0]-1),side*(o/o[0]-1),.0005)
             for name,signal in zip(RULES,r["signals"]):
                 if signal==side:add_exits(book,r["asset"]+"/"+name+"/"+str(side),result)
     return {"current_vintage_replay_only":True,"roundtrip_cost_bps":5,"missing_or_revised_windows":missing,"groups":exit_report(book)}
