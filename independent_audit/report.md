@@ -8,9 +8,9 @@ The test compares with always-long on paired windows; p-values are unadjusted, c
 Neither a 30-day calendar window nor a significant directional result automatically authorizes trading.
 
 Window: 2026-11-14T06:24:26+00:00 — 2026-12-14T06:24:26+00:00
-As of: 2026-12-14T08:00:24.985861Z
+As of: 2026-12-14T09:46:43.069049Z
 Directional calls: 283; entry permitted: 0; without quote: 110
-Independent price polls: 76; last: 2026-12-14T08:00:24.985861Z
+Independent price polls: 77; last: 2026-12-14T09:46:43.069049Z
 
 | Horizon | Nonoverlap N | Model hit | Always long | Paired p (unadjusted) | Missing labels | Verdict |
 |---|---:|---:|---:|---:|---:|---|
@@ -21,12 +21,12 @@ Independent price polls: 76; last: 2026-12-14T08:00:24.985861Z
 
 | Asset | Polls | Valid | Last source |
 |---|---:|---:|---|
-| SPX | 76 | 14 | UNAVAILABLE |
-| NQ | 76 | 14 | UNAVAILABLE |
-| XAU | 76 | 42 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
-| XAG | 76 | 42 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
-| BTC | 76 | 76 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
-| ETH | 76 | 76 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
+| SPX | 77 | 14 | UNAVAILABLE |
+| NQ | 77 | 14 | UNAVAILABLE |
+| XAU | 77 | 43 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
+| XAG | 77 | 43 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
+| BTC | 77 | 77 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
+| ETH | 77 | 77 | YAHOO_HOURLY_DELAYED_NON_EXECUTABLE |
 
 ## Hypothetical all-in cost sensitivity (not net NAV)
 
