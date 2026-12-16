@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from evidence_windows import utc, window
 
-POLICY = {
+V1_POLICY = {
     "version": "T1_HIT_NET_SHADOW_V1", "hours": 4,
     "variants": {
         "trend_confirm": ["trend_confirm"],
@@ -23,7 +23,11 @@ POLICY = {
     "screen_cap": 160, "screen_min_exact": 40, "screen_min_active": 20,
     "forward_exact_target": 100, "forward_min_active": 30, "days": 120, "max_trials_per_asset": 3,
 }
+V1_POLICY_SHA = hashlib.sha256(json.dumps(V1_POLICY, sort_keys=True).encode()).hexdigest()
+POLICY = {**V1_POLICY, "version": "T1_HIT_NET_SHADOW_V2",
+          "parent_filters": [k for k in V1_POLICY["parent_filters"] if k != "price_peer_quorum"]}
 POLICY_SHA = hashlib.sha256(json.dumps(POLICY, sort_keys=True).encode()).hexdigest()
+POLICIES = {V1_POLICY_SHA: V1_POLICY, POLICY_SHA: POLICY}
 
 
 def _signal(row, indexes, key):
@@ -67,9 +71,9 @@ def _label(row, cutoff):
     return raw if math.isfinite(raw) else None
 
 
-def _mark(row, names, indices, now):
+def _mark(row, names, indices, now, control=POLICY["control"]):
     s = _vote(row, indices, names)
-    b = _signal(row, indices, POLICY["control"])
+    b = _signal(row, indices, control)
     raw = _label(row, now)
     if s is None or b is None or raw is None:
         return None
@@ -91,6 +95,8 @@ def metrics(samples):
         "exact": n, "active": k, "active_fraction": k/n,
         "hit": sum(s*r > 0 for s,b,r in active)/k if k else None,
         "paired_direction_calls": len(paired),
+        "added_calls_on_parent_flat": k - len(paired),
+        "suppressed_parent_calls": len(parent_calls) - len(paired),
         "parent_active_on_common_opportunities":len(parent_calls),
         "parent_hit_on_common_opportunities": (sum(b*r > 0 for b,r in parent_calls)/len(parent_calls)
                                                if parent_calls else None),
@@ -130,6 +136,9 @@ def run(rows, assets, rules, now, saved):
     import copy
     now = utc(now)
     state = copy.deepcopy(saved or {"policy_sha256": POLICY_SHA, "candidates": {}})
+    if state["policy_sha256"] == V1_POLICY_SHA:
+        state["legacy_policy_sha256"] = V1_POLICY_SHA
+        state["policy_sha256"] = POLICY_SHA
     if state["policy_sha256"] != POLICY_SHA:
         raise ValueError("Frozen directional research policy changed")
     report = {"policy_sha256": POLICY_SHA, "research_only": True, "orders": False,
@@ -164,30 +173,31 @@ def run(rows, assets, rules, now, saved):
                     chosen.append((edge,key,m))
             if chosen:
                 _,key,m = max(chosen)
-                c = state["candidates"][asset] = {"variant":key, "frozen_at":now.isoformat(),
+                c = state["candidates"][asset] = {"variant":key, "policy_sha256":POLICY_SHA, "frozen_at":now.isoformat(),
                     "deadline":(now+timedelta(days=POLICY["days"])).isoformat(),
                     "screen":m, "marks":[], "cursor":now.isoformat(), "missing":0,
                     "status":"REGISTERED_NO_FORWARD_EVIDENCE"}
         if c is not None and c["status"] in ("REGISTERED_NO_FORWARD_EVIDENCE", "OBSERVING"):
+            frozen = POLICIES[c.get("policy_sha256", V1_POLICY_SHA)]
             for r in eligible:
                 t = utc(r["observed"])
                 if t <= utc(c["cursor"]):
                     continue
-                if window(t,4)[1] > utc(c["deadline"]):
+                if window(t,frozen["hours"])[1] > utc(c["deadline"]):
                     break
                 if r["labels"].get("4",{}).get("status","PENDING") == "PENDING":
                     break
-                x = _mark(r,POLICY["variants"][c["variant"]],indices,now)
+                x = _mark(r,frozen["variants"][c["variant"]],indices,now,frozen["control"])
                 c["cursor"] = t.isoformat()
                 if x is None:
                     c["missing"] += 1
                 else:
                     c["marks"].append([t.isoformat(), *x])
                     c["status"] = "OBSERVING"
-                if len(c["marks"]) >= POLICY["forward_exact_target"]:
+                if len(c["marks"]) >= frozen["forward_exact_target"]:
                     c["status"] = ("INDEPENDENT_REPLICATION_NEEDED"
-                        if _passes([m[1:] for m in c["marks"]], POLICY["forward_exact_target"],
-                                   POLICY["forward_min_active"], parent_filter=c["variant"] in POLICY["parent_filters"]) else "NO_DEMONSTRATED_ADVANTAGE")
+                        if _passes([m[1:] for m in c["marks"]], frozen["forward_exact_target"],
+                                   frozen["forward_min_active"], parent_filter=c["variant"] in frozen["parent_filters"]) else "NO_DEMONSTRATED_ADVANTAGE")
                     c["terminal_at"] = now.isoformat()
                     break
             if (c["status"] in ("REGISTERED_NO_FORWARD_EVIDENCE", "OBSERVING")
@@ -199,9 +209,11 @@ def run(rows, assets, rules, now, saved):
                 else "NO_QUALIFYING_CANDIDATE"), "screen":screen}
         else:
             report["assets"][asset] = {k:v for k,v in c.items() if k != "marks"}
+            report["assets"][asset]["policy_sha256"] = c.get("policy_sha256", V1_POLICY_SHA)
             report["assets"][asset]["forward"] = metrics([m[1:] for m in c["marks"]])
         report["assets"][asset]["completed"] = [
-            {"variant":p["variant"], "frozen_at":p["frozen_at"],
+            {"variant":p["variant"], "policy_sha256":p.get("policy_sha256", V1_POLICY_SHA),
+             "frozen_at":p["frozen_at"],
              "terminal_at":p["terminal_at"], "status":p["status"],
              "forward":metrics([m[1:] for m in p["marks"]])} for p in prior]
     return state, report
