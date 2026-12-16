@@ -189,3 +189,21 @@ indicators against the old result or relax evidence thresholds:
 This is a correction of evidence and safety logic, not a claim that V2
 would have passed. New prospective evidence must be collected before
 asserting superiority. No live orders; no automatic strategy promotion.
+
+### Directional hit and net return research (4-hour, no orders)
+
+The normal challenger tracker now evaluates a small fixed catalogue per
+asset. Its rolling screen is descriptive: candidates must improve directional
+accuracy on matched calls and beat cash, same-opportunity always-long and
+the existing momentum control after modeled 5 bp roundtrip cost on the
+same verified windows. A positive hit rate alone cannot pass. Flat calls
+earn zero and missing inputs are not treated as flat. 10 bp is reported
+only as sensitivity.
+
+At most one candidate per asset for this policy version is automatically
+frozen. Only the next 100 exact, nonoverlapping 4h opportunities observed
+after registration can grade it, with at least 30 active signals. A fixed
+120-day expiry with label grace handles insufficient data. A positive
+result still needs independent replication; the lane cannot promote the
+existing model or place paper or live orders. See `hit_net_shadow` in
+`state:challenger_report.json`. All cost and execution outcomes are modeled.

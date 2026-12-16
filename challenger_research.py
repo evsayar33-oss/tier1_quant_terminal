@@ -17,6 +17,7 @@ from evidence_windows import SCHEMA, bars, fresh_frame, grade_endpoint, utc, win
 from state_schema import atomic_write_json
 import challenger_synthesis as synthesis
 import challenger_higher_order as higher
+import challenger_hit
 from system_clock import now_utc
 
 METHOD = "T1_CHALLENGERS_V1"
@@ -487,6 +488,13 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
     result["exit_replay"]=exit_replay(rows,frames)
     result["strategy_recovery"]=recovery_summary(recovery_replay(rows,frames,recovery_archive))
     result["current"]=current
+    hit_shadow=saved.get("hit_net_shadow")
+    try:
+        hit_shadow,result["hit_net_shadow"]=challenger_hit.run(rows,tuple(SYMBOLS),tuple(RULES),now,hit_shadow)
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        # Keep the existing tracker publishing and preserve the last valid frozen state.
+        result["hit_net_shadow"]={"research_only":True,"orders":False,
+                                  "status":"EVIDENCE_UNAVAILABLE","error_type":type(exc).__name__}
     missing_windows={}
     for asset in SYMBOLS:
         a=result["assets"][asset]["horizons"]["4"]["labels"]
@@ -494,7 +502,7 @@ def run_cycle(verdicts, frames, contexts, grid, *, now=None, ledger=LEDGER, repo
         if exact+missing>=12 and missing/(exact+missing)>.25:
             missing_windows[asset]={"exact":exact,"missing":missing}
     result["label_coverage_alerts"]=missing_windows
-    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"synthesis_forward_shadow":shadow,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high,"recovery_archive":recovery_archive},indent=None)
+    atomic_write_json(str(path),{"registry":REGISTRY,"logic_version":LOGIC_VERSION,"reservations":reservations,"rows":rows,"synthesis_registration":synthesis_registration,"synthesis_base_cost_registration":base_cost_registration,"synthesis_forward_shadow":shadow,"independent_reservations":independent_reservations,"independent_archive":independent_archive,"higher_order":high,"recovery_archive":recovery_archive,"hit_net_shadow":hit_shadow},indent=None)
     atomic_write_json(str(report),result,indent=2)
     return {"status":"RESEARCH_ONLY","method":METHOD,"rules":len(RULES),
             "rows":len(rows),"current":current,"label_coverage_alerts":missing_windows,"report":str(report),"no_live_promotion":True}
