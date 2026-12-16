@@ -38,6 +38,10 @@ class HitNetResearchTest(unittest.TestCase):
         self.assertFalse(result["orders"])
         self.assertGreater(c["marks"][0][0], c["frozen_at"])
         self.assertEqual(hit.run(old+new, ["SPX"], self.names, when, state)[0], state)
+        resumed, report = hit.run(old+new, ["SPX"], self.names, when+timedelta(days=1), state)
+        self.assertNotIn("SPX", resumed["candidates"])
+        self.assertEqual(len(resumed["completed"]["SPX"][0]["marks"]),100)
+        self.assertEqual(report["assets"]["SPX"]["completed"][0]["forward"]["exact"],100)
 
     def test_high_hit_does_not_override_cost_and_missing_is_not_neutral(self):
         rows = [self.row(i, (1 if i % 2 else -1)*.0002) for i in range(50)]
@@ -48,6 +52,16 @@ class HitNetResearchTest(unittest.TestCase):
         self.assertEqual(m["exact"],49)
         self.assertEqual(m["hit"],1)
         self.assertLess(m["net_1x_bps_per_opportunity"],0)
+
+    def test_parent_concurrence_can_raise_precision_by_abstaining(self):
+        # Same-side agreement cannot beat the parent's hit on only the shared
+        # active calls, but it can economically filter out parent misses.
+        rows = [(1, 1, 25), (-1, -1, -25), (0, 1, -25), (0, -1, 25)]*12
+        self.assertFalse(hit._passes(rows, 40, 20))
+        self.assertTrue(hit._passes(rows, 40, 20, parent_filter=True))
+        m = hit.metrics(rows)
+        self.assertEqual(m["active_fraction"],.5)
+        self.assertEqual(m["parent_hit_on_common_opportunities"],.5)
 
     def test_pending_blocks_newer_and_labels_cannot_be_from_future(self):
         t = self.base+timedelta(hours=204)
