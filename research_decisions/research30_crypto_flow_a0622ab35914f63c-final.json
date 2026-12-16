@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "study_id": "research30_crypto_flow_a0622ab35914f63c",
+  "stage": "FINAL",
+  "as_of_utc": "2026-12-16T17:07:42+00:00",
+  "start_utc": "2026-11-14T06:24:26+00:00",
+  "end_utc": "2026-12-14T06:24:26+00:00",
+  "grace_hours": 48,
+  "auto_applied": "RESEARCH_STATUS_ONLY",
+  "live_orders": false,
+  "production_logic_modified": false,
+  "assessment": {
+    "study": "research30_crypto_flow",
+    "experiment_id": "evidence-20261114T062426Z",
+    "source": "persisted spot/linear snapshots (not continuous CVD)",
+    "source_sha256": {
+      "research_30d/manifest.json": "23060de60b54229dcb3bd985ca263b29128e5201d66f3a9eb04a6756ae39a192",
+      "research_30d/observations.csv": "eeadb1b4834b19a8d3f230cfbef3f4db16fc82e5c7c820db5da58cbfb0e5705d",
+      "independent_audit/summary.json": "c8909ed3015e772ac3c070d7dec8383333b4d91db37664775e30c956526adc89"
+    },
+    "per_asset": {
+      "BTC": {
+        "nonoverlap_n": 179,
+        "hit": 0.5307,
+        "always_long": 0.4078,
+        "observed_spot_samples": 719,
+        "fresh_valid_spot_samples": 719,
+        "sample_coverage": 1.0,
+        "status": "INDEPENDENT_REPLICATION_NEEDED"
+      },
+      "ETH": {
+        "nonoverlap_n": 179,
+        "hit": 0.5587,
+        "always_long": 0.4972,
+        "observed_spot_samples": 719,
+        "fresh_valid_spot_samples": 708,
+        "sample_coverage": 0.9847,
+        "status": "INDEPENDENT_REPLICATION_NEEDED"
+      }
+    },
+    "independent_audit": {
+      "entry_allowed": 0,
+      "total_calls": 283,
+      "note": "Independent audit prices are non-executable proxies; no fills, real NAV or funding"
+    },
+    "policy": "NO_LIVE_PROMOTION",
+    "decision": "INDEPENDENT_REPLICATION_NEEDED",
+    "followup_assets": [
+      "BTC",
+      "ETH"
+    ],
+    "reason": "Sampled aggressor flow is not full CVD. Even a positive descriptive result requires fresh untouched OOS, cost and execution proof."
+  }
+}
