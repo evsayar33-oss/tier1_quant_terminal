@@ -74,3 +74,49 @@ class HitNetResearchTest(unittest.TestCase):
         future["labels"]["4"]["graded_at"] = (t + timedelta(days=100)).isoformat()
         result = hit.run([future], ["SPX"], self.names, t+timedelta(days=2), state)[1]
         self.assertEqual(result["assets"]["SPX"]["forward"]["exact"],0)
+
+    def quorum_rows(self, count):
+        names = ("mom4_z05", "residual_trend", "donchian20")
+        rows = []
+        for i in range(count):
+            parent, side, move = ((-1,-1,-.0025), (-1,-1,.0025),
+                                  (0,-1,-.0025), (0,1,.0025))[i % 4]
+            row = self.row(i, move)
+            row["signals"] = [parent, side, side]
+            rows.append(row)
+        return names, rows
+
+    def test_quorum_adds_exposure_not_paired_directional_edge(self):
+        names, rows = self.quorum_rows(40)
+        state, report = hit.run(rows, ["SPX"], names, self.base+timedelta(days=10), None)
+        self.assertNotIn("SPX", state["candidates"])
+        m = report["assets"]["SPX"]["screen"]["price_peer_quorum"]
+        self.assertEqual((m["exact"], m["active"], m["parent_active_on_common_opportunities"]),
+                         (40, 40, 20))
+        self.assertEqual((m["added_calls_on_parent_flat"], m["suppressed_parent_calls"]), (20, 0))
+        self.assertEqual((m["hit"], m["parent_hit_on_common_opportunities"]), (.75, .5))
+        self.assertEqual((m["candidate_hit_same_parent_calls"], m["parent_hit_same_calls"]), (.5, .5))
+        self.assertGreater(m["net_1x_bps_per_opportunity"],
+                           max(0, m["parent_1x_bps_per_opportunity"], m["long_1x_bps_per_opportunity"]))
+
+    def test_v1_quorum_continuation_keeps_original_marks_and_terminal_outcome(self):
+        self.assertEqual(hit.V1_POLICY_SHA,
+                         "412cdf071fc50851cfeeece762a0ca610d6b181f65500b7165c8d048756c5c51")
+        names, rows = self.quorum_rows(100)
+        t = self.base-timedelta(hours=4)
+        legacy = {"variant":"price_peer_quorum", "frozen_at":t.isoformat(),
+                  "deadline":(t+timedelta(days=120)).isoformat(), "cursor":t.isoformat(),
+                  "marks":[], "screen":{}, "missing":0, "status":"REGISTERED_NO_FORWARD_EVIDENCE"}
+        saved = {"policy_sha256":hit.V1_POLICY_SHA, "candidates":{"SPX":legacy}}
+        when = self.base+timedelta(days=20)
+        state, report = hit.run(rows, ["SPX"], names, when, saved)
+        self.assertEqual(state["policy_sha256"], hit.POLICY_SHA)
+        self.assertEqual(state["legacy_policy_sha256"], hit.V1_POLICY_SHA)
+        done = state["candidates"]["SPX"]
+        self.assertEqual((done["status"], len(done["marks"])), ("INDEPENDENT_REPLICATION_NEEDED", 100))
+        self.assertNotIn("policy_sha256", done)
+        self.assertEqual(report["assets"]["SPX"]["policy_sha256"], hit.V1_POLICY_SHA)
+        state2, report2 = hit.run(rows, ["SPX"], names, when+timedelta(days=1), state)
+        self.assertNotIn("SPX", state2["candidates"])
+        self.assertEqual(state2["completed"]["SPX"], [done])
+        self.assertEqual(report2["assets"]["SPX"]["completed"][0]["policy_sha256"], hit.V1_POLICY_SHA)

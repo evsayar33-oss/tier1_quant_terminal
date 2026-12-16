@@ -201,6 +201,13 @@ same verified windows. A positive hit rate alone cannot pass. Flat calls
 earn zero and missing inputs are not treated as flat. 10 bp is reported
 only as sensitivity.
 
+V2 distinguishes true momentum filters from price/peer quorum, which can
+add calls when momentum is flat. New quorum trials must improve directional
+hit rate on shared active calls, not merely on their broader set of calls.
+The report shows added and suppressed calls separately alongside the paired
+hit rate and common-opportunity modeled net. Existing V1 trials retain the
+policy under which they were frozen; history and trial limits are unchanged.
+
 At most one candidate per asset is active at a time (three distinct trials
 per asset at most). Terminal trials are retained, and later screens use only
 fresh observations after the previous trial closes. Only the next 100 exact, nonoverlapping 4h opportunities observed
