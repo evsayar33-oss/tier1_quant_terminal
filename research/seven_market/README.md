@@ -28,3 +28,16 @@
 2. Temel/haber tarafında önce resmî ilk yayın ve ilk görülme saati; ayrı yön hipotezleri için önceden saklanan beklenti veya kaynak. Makro sürpriz, arz değişimi ve risk filtresi aynı test yerine geçmez.
 3. Portföy katmanı: en az BTC/ETH ve NQ/SPX ortak risk kümeleri; XAU/XAG ve çapraz varlık duyarlılığı da izlenir. Gelecek aşamada sözleşme çarpanı, kontrat adedi, nakit/teminat, toplam risk, günlük zarar ve işlem engeli. Bu çekirdek pozisyon tahsisi yapmaz.
 4. Numune dışında kronolojik doğrulama → yeni veriyle emirsiz ileri test → bağımsız yeniden ölçüm. Aynı fırsatta nakit/basit kontrol, maliyet sonrası getiri, isabet, kapsama, gerileme, belirsizlik ve veri kesintisi ayrı raporlanır. Araştırma kâr garantisi değildir.
+
+### Listed futures: expiry horizon (futures policy V2)
+
+Before a listed-contract card can freeze, the predecision calendar receipt
+must include `forward_slots`: exactly 13 ordered, non-overlapping, full
+four-hour slots starting at the registered entry open. The entire horizon
+must finish on or before that contract's verified guard. The code requires
+the complete 13th slot because the current replay reads its opening price
+from a completed bar. Calendar gaps between slots are allowed; shortened
+slots, unknown schedules and horizons that cross the guard are not scored.
+The replay calendar is compared to the frozen schedule. Old futures cards
+remain intact but are not scored under V2. Spot card identities are unchanged.
+This is calendar eligibility, not verification of actual prices or fills.

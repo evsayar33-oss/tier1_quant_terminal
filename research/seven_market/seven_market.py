@@ -23,6 +23,11 @@ POLICY = {"version": "SEVEN_MARKET_RESEARCH_V1", "breakout": 20, "trend_days": 5
           "event_after_hours": 4, "profiles": PROFILE}
 POLICY_ID = hashlib.sha256(json.dumps(POLICY, sort_keys=True).encode()).hexdigest()
 
+FUTURES_POLICY_ID = hashlib.sha256(json.dumps(
+    {**POLICY, "version": "SEVEN_MARKET_FUTURES_V2",
+     "contract_horizon": "13_FULL_PREVERIFIED_4H_SLOTS_BEFORE_GUARD"},
+    sort_keys=True).encode()).hexdigest()
+
 
 def utc(v):
     d = datetime.fromisoformat(v)
@@ -49,7 +54,7 @@ def card(asset, packet, direction=1):
     """Freeze a card using only predecision evidence. Caller supplies a trusted calendar."""
     product, venue, calendar, currency, topics = PROFILE[asset]
     out = dict(asset=asset, product=product, currency=currency, calendar=calendar,
-               venue_class=venue, version=POLICY_ID, trade_authorized=False,
+               venue_class=venue, version=POLICY_ID if venue == "SPOT" else FUTURES_POLICY_ID, trade_authorized=False,
                signal_at=packet.get("decision_at"), direction=direction)
     def stop(reason):
         return {**out, "status": reason}
@@ -72,6 +77,21 @@ def card(asset, packet, direction=1):
             return stop("INVALID_ENTRY_CLOCK")
         if venue != "SPOT" and not packet.get("contract_guard_at"):
             return stop("CONTRACT_EXPIRY_UNVERIFIED")
+        horizon = None
+        if venue != "SPOT":
+            try:
+                raw = cert["forward_slots"]
+                if not isinstance(raw, (list, tuple)) or len(raw) != POLICY["hold_bars"] + 1:
+                    return stop("CONTRACT_HORIZON_UNVERIFIED")
+                horizon = [(utc(a), utc(b)) for a, b in raw]
+                if (horizon[0][0] != next_open
+                        or any(b - a != timedelta(hours=4) for a, b in horizon)
+                        or any(x[1] > y[0] for x, y in zip(horizon, horizon[1:]))):
+                    return stop("CONTRACT_HORIZON_UNVERIFIED")
+            except (KeyError, ValueError, TypeError):
+                return stop("CONTRACT_HORIZON_UNVERIFIED")
+            if horizon[-1][1] > utc(packet["contract_guard_at"]):
+                return stop("CONTRACT_HORIZON_CROSSES_GUARD")
         bars = packet["bars"][-21:]
         ds = packet["daily"][-50:]
         if len(bars) != 21 or len(ds) != 50:
@@ -132,6 +152,8 @@ def card(asset, packet, direction=1):
                 "listed_contract":source.get("listed_contract"), "calendar_receipt":cert["receipt"],
                 "cost_receipt":cost["receipt"], "event_receipt":news.get("receipt"),
                 "contract_guard_at":packet.get("contract_guard_at")}
+        if horizon is not None:
+            frozen["forward_slots"] = [[a.isoformat(), b.isoformat()] for a, b in horizon]
         return {**frozen, "card_sha256": digest(frozen)}
     except (KeyError, ValueError, TypeError, OverflowError):
         return stop("INPUT_UNVERIFIED")
@@ -143,7 +165,12 @@ def replay(card_, execution, variant="fixed", lane="price"):
         return dict(status=status, trade_authorized=False, **extra)
     if variant not in ("fixed","trail") or lane not in ("price","event"):
         return result("UNKNOWN_VARIANT")
-    if card_["status"] != "FROZEN_RESEARCH_CARD" or card_["version"] != POLICY_ID:
+    if card_["status"] != "FROZEN_RESEARCH_CARD":
+        return result("NO_FROZEN_CARD")
+    if card_.get("venue_class") != "SPOT" and card_["version"] == POLICY_ID:
+        return result("LEGACY_CONTRACT_HORIZON_UNVERIFIED")
+    expected_version = POLICY_ID if card_.get("venue_class") == "SPOT" else FUTURES_POLICY_ID
+    if card_["version"] != expected_version:
         return result("NO_FROZEN_CARD")
     if lane == "event" and card_["event_filter"] != "CLEAR":
         return result(card_["event_filter"])
@@ -162,6 +189,11 @@ def replay(card_, execution, variant="fixed", lane="price"):
         now=utc(execution["as_of"])
         expected=[(utc(a),utc(b)) for a,b in execution["slots"]]
         actual=[(utc(b["start"]),utc(b["end"])) for b in bars]
+        if expected_version == FUTURES_POLICY_ID:
+            frozen_slots = [(utc(a), utc(b)) for a,b in card_["forward_slots"]]
+            n = min(len(expected), len(frozen_slots))
+            if expected[:n] != frozen_slots[:n]:
+                return result("FROZEN_CONTRACT_CALENDAR_MISMATCH")
         if (not expected or expected[0][0] != at or actual != expected[:len(bars)]
                 or any(b-a != timedelta(hours=4) for a,b in expected)
                 or any(a[1] > b[0] for a,b in zip(expected,expected[1:]))):
