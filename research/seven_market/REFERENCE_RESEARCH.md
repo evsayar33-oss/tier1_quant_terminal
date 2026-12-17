@@ -1,0 +1,7 @@
+# Yedi varlık için referans araştırma kanalı
+
+BTC, ETH, NQ, SPX, XAU ve XAG mevcut Tier-1 ilk gözlem defterinden okunur. Adı sabit üç kural (4 saat momentum, trend teyidi, makro gösterge) için doğru zaman aralığına ait, örtüşmeyen ve fiyat sonucu tutarlı ölçümler raporlanır. Eksik sinyal, eksik mum ve henüz tamamlanmamış pencere sıfır getiriye çevrilmez. NQ/ES, altın/gümüş kaynak sembolleri sürekli sağlayıcı serileridir: MNQ/MES/MGC/SIL kontratı veya broker dolumu sayılmaz.
+
+Brent için [EIA Avrupa Brent spot serisi](https://www.eia.gov/dnav/pet/hist/rbrted.htm) ayrı günlük tarihsel tablodur. Beş gözlem momentumunu izleyen spot referans hareketi betimlenir. Yayın gecikmesi ve olası revizyonlar yüzünden geçmişte o anda bilindiği ileri sürülmez. ICE Brent fiyatı, 4 saatlik test, stop veya hedef dolumu yerine kullanılmaz. Kaynak yoksa Brent `SOURCE_UNAVAILABLE` görünür; WTI ile ikame edilmez.
+
+Bu rapor işlem defteri değildir; brüt referans değişimleri kâr kanıtı değildir. Mevcut stratejileri, veri dalını, kayıtları, maliyetleri veya emirleri değiştirmez. Haftada bir küçük özet Actions çıktısı üretir ve yedi gün saklar. Ham kaynak dosyaları depoya veya artefakta yazılmaz. Emir ve kârlılık bayrakları her zaman false.
