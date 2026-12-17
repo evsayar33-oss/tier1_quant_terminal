@@ -1,0 +1,64 @@
+name: Seven-market reference research
+on:
+  schedule:
+    - cron: '22 9 * * 3'
+  workflow_dispatch:
+  push:
+    branches: ['fix/seven-market-research-breadth-*']
+  pull_request:
+    paths:
+      - 'research/seven_market/reference_breadth.py'
+      - 'research/seven_market/test_reference_breadth.py'
+      - '.github/workflows/seven_market_reference.yml'
+permissions:
+  contents: read
+concurrency:
+  group: seven-market-reference-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  checks:
+    timeout-minutes: 7
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s research/seven_market -v
+      - name: Pinned reference research, artifact only
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/seven-reference"
+          d="$RUNNER_TEMP/seven-reference"
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/state" --jq .object.sha)"
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          curl -fsS --max-time 25 --max-filesize 12000000 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/challenger_evidence.json?ref=$sha" \
+            -o "$d/ledger.json"
+          args=()
+          if curl -fsSL --max-time 18 --max-filesize 1000000 \
+            "https://www.eia.gov/dnav/pet/hist/rbrted.htm" -o "$d/eia.html"; then
+            args=(--brent "$d/eia.html")
+          fi
+          python3 research/seven_market/reference_breadth.py --ledger "$d/ledger.json" \
+            --registry-source challenger_research.py --state-sha "$sha" "${args[@]}" --output "$d/report.json"
+          python3 - "$d/report.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          print("## Seven-market reference research (no orders or executable fills)")
+          print("Asset | Scope | Verified observations")
+          print("--- | --- | ---:")
+          for a,d in p["assets"].items():
+              n=d.get("label_counts",{}).get("EXACT",d.get("available_days",0))
+              print(f'{a} | {d["mode"]} | {n}')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        with:
+          name: seven-market-reference-${{ github.run_id }}
+          path: ${{ runner.temp }}/seven-reference/report.json
+          retention-days: 7
+          if-no-files-found: error
