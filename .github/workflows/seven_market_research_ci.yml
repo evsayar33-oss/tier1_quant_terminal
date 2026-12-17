@@ -1,0 +1,26 @@
+name: Seven-market research contract (offline)
+on:
+  push:
+    branches: ['fix/seven-market-research-*']
+  pull_request:
+    paths:
+      - 'research/seven_market/**'
+      - '.github/workflows/seven_market_research_ci.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: research/seven_market
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+      - run: |
+          python3 make_demo.py > /tmp/synthetic_example.json
+          python3 research_card.py /tmp/synthetic_example.json > /tmp/research-card.json
+          python3 -c 'import json; d=json.load(open("/tmp/research-card.json")); assert d["card"]["status"]=="FROZEN_RESEARCH_CARD"; assert len(d["paired"])==4; assert not d["trade_authorized"]'
