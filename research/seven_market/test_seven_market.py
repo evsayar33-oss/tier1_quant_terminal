@@ -1,7 +1,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import unittest
-from seven_market import PROFILE, card, replay
+from seven_market import POLICY_ID, PROFILE, card, digest, replay
 
 T=datetime(2026,1,1,tzinfo=timezone.utc)
 def stamp(hours): return (T+timedelta(hours=hours)).isoformat()
@@ -23,6 +23,7 @@ def fixture(a, direction=1):
         contract_guard_at=stamp(200) if venue!="SPOT" else None,
         calendar_receipt=dict(receipt="synthetic",calendar=cal,known_at=stamp(-2),
             next_open=stamp(4),last_close=stamp(0),
+            forward_slots=[(stamp(i),stamp(i+4)) for i in range(4,56,4)],
             intraday=[(b["start"],b["end"]) for b in bs],
             daily=[(b["start"],b["end"]) for b in ds]),
         cost=dict(receipt="synthetic",venue="TEST",product=prod,fee_bps=4,spread_bps=3,
@@ -94,7 +95,37 @@ class TestSeven(unittest.TestCase):
         x=execution(c,[bar(4,4)]);x["listed_contract"]="SYNTHETIC_J26"
         self.assertEqual(replay(c,x)["status"],"EXECUTION_SERIES_UNVERIFIED")
         x=fixture("BRENT");x["contract_guard_at"]=stamp(6);c=card("BRENT",x)
-        self.assertEqual(replay(c,execution(c,[bar(4,4)]))["status"],"CONTRACT_GUARD_REQUIRES_EARLIER_EXIT")
+        self.assertEqual(c["status"],"CONTRACT_HORIZON_CROSSES_GUARD")
+    def test_expiry_eliminates_both_early_and_late_paths_before_replay(self):
+        for asset in ("NQ", "SPX", "BRENT", "XAU", "XAG"):
+            with self.subTest(asset=asset):
+                x=fixture(asset); x["contract_guard_at"]=stamp(10); c=card(asset,x)
+                self.assertEqual(c["status"],"CONTRACT_HORIZON_CROSSES_GUARD")
+                early=[bar(4,4,105,130,103,112)]
+                late=[bar(4,4,105,107,103,105),bar(8,4,105,108,103,105)]
+                for path in (early, late):
+                    self.assertEqual(replay(c,{"bars":path})["status"],"NO_FROZEN_CARD")
+    def test_short_session_and_guard_boundary(self):
+        x=fixture("BRENT"); x["calendar_receipt"]["forward_slots"][0]=(stamp(4),stamp(7))
+        self.assertEqual(card("BRENT",x)["status"],"CONTRACT_HORIZON_UNVERIFIED")
+        x=fixture("BRENT"); x["contract_guard_at"]=stamp(52)
+        self.assertEqual(card("BRENT",x)["status"],"CONTRACT_HORIZON_CROSSES_GUARD")
+        x["contract_guard_at"]=stamp(56)
+        c=card("BRENT",x)
+        self.assertEqual(c["status"],"FROZEN_RESEARCH_CARD")
+        bars=[bar(i,4,105,106,104,105) for i in range(4,56,4)]
+        self.assertEqual(replay(c,execution(c,bars))["status"],"TIME_EXIT")
+        y=execution(c,bars); y["slots"][1]=(stamp(9),stamp(13))
+        self.assertEqual(replay(c,y)["status"],"FROZEN_CONTRACT_CALENDAR_MISMATCH")
+    def test_missing_horizon_blocks_futures_but_not_spot(self):
+        for asset in ("SPX", "BTC"):
+            x=fixture(asset); del x["calendar_receipt"]["forward_slots"]
+            self.assertEqual(card(asset,x)["status"],
+                "CONTRACT_HORIZON_UNVERIFIED" if asset=="SPX" else "FROZEN_RESEARCH_CARD")
+    def test_legacy_futures_not_scored_under_new_rule(self):
+        c=card("SPX",fixture("SPX")); del c["forward_slots"]; del c["card_sha256"]
+        c["version"]=POLICY_ID; c["card_sha256"]=digest(c)
+        self.assertEqual(replay(c,execution(c,[]))["status"],"LEGACY_CONTRACT_HORIZON_UNVERIFIED")
     def test_following_bar_trail_and_time_exit(self):
         c=card("ETH",fixture("ETH"))
         bars=[bar(i,4,105,106,104,105) for i in [4,8,12]]
