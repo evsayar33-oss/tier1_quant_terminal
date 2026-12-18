@@ -424,14 +424,23 @@ class ResilientDataEngine:
         HTF (1D) leg for the multi-timeframe confluence engine. Mirrors
         fetch_single_ticker_1h's DIRECT -> cache -> persisted-history
         fallback chain, but stored under a distinct history key
-        (f"{symbol}_1D") so it never collides with the 1H persistence file
+        (a closed-only UTC archive for BTC/ETH) so it never collides with the 1H persistence file
         for the same symbol. Falls back to resampling the 1H grid when this
         call is unavailable (network disabled, rate-limited, etc.) -- see
         timeframe_confluence.resample_ohlc.
         """
         source = str(symbol)
-        history_key = f"{source}_1D"
-        fetched_at = now_utc().isoformat()
+        utc_daily = source in {"BTC-USD", "ETH-USD"}
+        # Separate provenance: a legacy row may have been written while open.
+        # Its age cannot prove that the values ever represented a final bar.
+        history_key = f"{source}_1D_CLOSED_UTC_V1" if utc_daily else f"{source}_1D"
+        cutoff = pd.Timestamp(now_utc()).tz_convert("UTC").normalize() if utc_daily else None
+
+        def closed_utc_rows(frame):
+            if not utc_daily or frame.empty:
+                return frame
+            index = pd.to_datetime(frame.index, errors="coerce", utc=True)
+            return frame.loc[(index == index.normalize()) & (index < cutoff)].copy()
 
         def clean_frame(frame):
             if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
@@ -457,22 +466,24 @@ class ResilientDataEngine:
             x = x[~x.index.duplicated(keep="last")].sort_index()
             return x
 
-        if yf is None:
+        if yf is None and not utc_daily:
             return source, pd.DataFrame()
         try:
             raw = yf.download(
                 source, period=period, interval="1d",
                 progress=False, timeout=12, auto_adjust=False,
             )
-            clean = clean_frame(raw)
+            clean = closed_utc_rows(clean_frame(raw))
             if len(clean) >= 2:
                 clean = merge_and_persist(history_key, clean, max_bars=400)
                 # v3.5: HTF uses CLOSED daily bars only (today's partial bar
                 # changes with every tick and made the 1D confluence jitter).
+                if utc_daily:
+                    clean = closed_utc_rows(clean)
                 _today = pd.Timestamp(now_utc()).tz_convert(None).normalize()
                 _idx = pd.to_datetime(clean.index)
                 _idx = _idx.tz_convert(None) if _idx.tz is not None else _idx
-                if len(clean) > 2 and _idx[-1].normalize() >= _today:
+                if not utc_daily and len(clean) > 2 and _idx[-1].normalize() >= _today:
                     clean = clean.iloc[:-1]
                 self._cache[history_key] = clean.copy()
                 self._cache_fetched_at[history_key] = time.time()
@@ -482,9 +493,11 @@ class ResilientDataEngine:
 
         cached = self._cache.get(history_key)
         if cached is not None and not cached.empty:
-            return source, cached
+            cached = closed_utc_rows(cached)
+            if not cached.empty:
+                return source, cached
 
-        persisted = load_history(history_key)
+        persisted = closed_utc_rows(load_history(history_key))
         if len(persisted) >= 2:
             return source, persisted.tail(400)
 
